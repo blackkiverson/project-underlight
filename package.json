@@ -1,0 +1,21 @@
+{
+  "name": "project-underlight",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @underlight/client",
+    "build": "npm run typecheck && npm run build -w @underlight/client",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test packages/shared/test/*.test.ts",
+    "balance": "node packages/shared/test/balance.ts",
+    "dev:phone": "npm run dev:phone -w @underlight/client"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "@types/node": "^22.0.0"
+  }
+}

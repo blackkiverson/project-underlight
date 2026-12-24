@@ -1,0 +1,16 @@
+{
+  "name": "@underlight/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "dev:phone": "vite --host --port 5198"
+  },
+  "dependencies": {
+    "@fontsource/alegreya-sans": "^5.0.0",
+    "@fontsource/jersey-10": "^5.3.1",
+    "@underlight/shared": "0.1.0"
+  }
+}

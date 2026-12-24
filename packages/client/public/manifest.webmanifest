@@ -1,0 +1,1 @@
+{"name": "Project Underlight", "short_name": "Underlight", "start_url": "./", "display": "fullscreen", "orientation": "landscape", "background_color": "#0b0a1a", "theme_color": "#0b0a1a", "icons": [{"src": "./icon.png", "sizes": "512x512", "type": "image/png"}]}

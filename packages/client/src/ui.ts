@@ -1,0 +1,273 @@
+import { keepsake, TIES, allocate, BASES, buy, canFree, DEBTORS, dropItem, freeCost, MOOD, PACK_MAX, SHIELD, stamMax, restock, settle, shopPrice, bankHaul, canAllocate, claimBounty, CLASSES, DUNGEONS, derive, ELEMENT_NAME, ENEMIES, equip, forge, forgeCost, GAME_TITLE, GUILDS, guildRank, MASTER, ROSTER, joinGuild, newBounty, NPCS, RARITY, RARITY_COLOUR, refresh, respec, respecCost, sell, sellValue, SLOT_NAME, slotFor, SLOTS, solidAt, unequip, starterWeapon, canPay, paysInBlood, STASH_MAX, STAT_LABEL, TREE, TREE_NODES, xpFor } from '@underlight/shared'
+import type { Skill, ClassId, DebtorId, GuildId, Item, Mods, Player, Rarity, Slot, StatKey, Stats, World } from '@underlight/shared'
+import { bandOf, debtorSprite, EL_COLOUR, heroSprite } from './render.ts'
+import { applyVolume, volume } from './sound.ts'
+import { ANGLE, turnOf } from './turn.ts'
+import { lookOf } from './figures.ts'
+import { alcove, icon, PORTRAIT, portrait } from './portrait.ts'
+
+const root = document.getElementById('ui')!
+import { dressPage, extraPic, facts, OH, Orbs, OW, skillPic } from './hud.ts'
+export const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+export const modLine = (k: string, v: number) => `${v > 0 ? '+' : ''}${+v.toFixed(1)}${STAT_LABEL[k as StatKey].startsWith('%') ? '' : ' '}${STAT_LABEL[k as StatKey]}`
+const mods = (m: Mods) => Object.entries(m).map(([k, v]) => `<li>${modLine(k, v!)}</li>`).join('')
+const baseOf = (it: Item) => BASES.find(b => it.name.endsWith(b.name))
+const weightOf = (it: Item) => baseOf(it)?.weight
+/** A canvas filled in by `paint`. `px` is how many screen pixels each drawn pixel takes. */
+const art = (base: string, r: Rarity, w: number, h: number, px = 1, long = false) => `<canvas width="${w}" height="${h}" style="width:${w * px}px;height:${h * px}px" data-ic="${base}|${r}|${long ? 1 : 0}" aria-hidden="true"></canvas>`
+const SLOT_ART: Record<Slot, [string, number, number]> = { weapon: ['Weapon', 54, 90], hands: ['Hands', 54, 44], boots: ['Boots', 54, 44], helm: ['Helm', 54, 46], body: ['Body', 54, 66], off: ['Off-hand', 54, 66], ring: ['Ring', 27, 27], ring2: ['Ring', 27, 27], charm: ['Charm', 27, 27] }
+const GHOST: Record<Exclude<Slot, 'weapon'>, string> = { helm: 'Slit Helm', body: 'Gate Plate', hands: 'Anvil Mitts', charm: 'Bent Penny', off: 'Door Shield', boots: 'Drover Boots', ring: 'Lucky Loop', ring2: 'Lucky Loop' }
+/** Everything a swap can change, in the order it is listed. */
+const COMPARE: [keyof Stats & string, string, string][] = [['power', 'Power', ''], ['dmgPct', 'Damage', '%'], ['elePct', 'Elemental', '%'], ['crit', 'Critical chance', '%'], ['critMult', 'Critical damage', '%'], ['maxHp', 'Life', ''], ['armour', 'Armour', ''], ['regen', 'Life per second', ''], ['leech', 'Leech', '%'], ['maxFocus', 'Focus', ''], ['focusRegen', 'Focus per second', ''], ['luck', 'Luck', ''], ['speed', 'Move speed', '%'], ['cdr', 'Cooldown', '%'], ['area', 'Area', '%'], ['thorns', 'Reflect', '%']]
+export type Panel = 'none' | 'gear' | 'web' | 'npc' | 'dead' | 'title' | 'help' | 'shaft' | 'debtor'
+
+export class UI {
+  panel: Panel = 'title'; npc = 0; line = 0; sel = ''
+  save: () => void; hud: HTMLElement; box: HTMLElement; toast: HTMLElement; mini: HTMLCanvasElement
+  world!: World; me!: Player; r = { s: Date.now() | 0 }; seen: Uint8Array | null = null; seenMap: unknown = null
+  /** Filled in by the game loop: how to travel, and which floor an open gate leads to. */ travel: (depth: number) => void = () => {}; back: () => void = () => {}; gate = 0
+  /** The minimap turns with the dungeon. */ angled = true
+  /** Played with thumbs: taps open details first, and wording drops the keys. */ touch = false; flip: () => void = () => {}
+  shelf: Item[] | null = null; held: DebtorId = 'maren'; find = ''
+  view = { x: 0, y: 0, z: 0 }; private hudKey = ''; private card: HTMLElement; private doll = ''; private trying: Item | null = null
+  constructor(save: () => void) {
+    this.save = save
+    root.innerHTML = `<canvas class="orb ol" width="${OW}" height="${OH}" hidden></canvas><canvas class="orb or" width="${OW}" height="${OH}" hidden></canvas><div class="hud" hidden></div><canvas class="mini" width="152" height="120" hidden></canvas><div class="toasts" aria-live="polite"></div><div class="panel" hidden></div><div class="card" role="tooltip" id="card" hidden></div>`
+    this.hud = root.querySelector('.hud')!; this.toast = root.querySelector('.toasts')!; this.box = root.querySelector('.panel')!; this.mini = root.querySelector('.mini')!; this.card = root.querySelector('.card')!
+    dressPage(); this.orbs = new Orbs(root.querySelector('.ol')!, root.querySelector('.or')!)
+    addEventListener('pointermove', e => { const el = e.pointerType !== 'touch' && this.panel === 'none' ? (e.target as HTMLElement).closest?.<HTMLElement>('[data-sk]') : null, id = el?.dataset.sk ?? ''; if (id === this.told) return; this.told = id; if (el && id) this.tell(el, id); else if (this.panel === 'none') this.card.hidden = true })
+  }
+  private orbs: Orbs; private told = ''
+  /** What a skill does, shown when the mouse rests on it. */
+  private tell(el: HTMLElement, id: string) {
+    const p = this.me, s = CLASSES[p.p.cls].skills[+id], more: Record<string, [string, string, string]> = { block: ['Raise shield', 'Hold to stop attacks from the front. Each one costs stamina, and running out breaks your guard. Raise it at the last moment to stun the attacker for free.', `${Math.ceil(p.stam)} of ${stamMax(p.p)} stamina`], dash: ['Dash', 'You are untouchable for a moment, and it breaks you out of roots.', ''], gate: ['Gate home', 'Stand still for 2.5 seconds without being hit. The gate stays open behind you.', ''] }
+    const [name, text, note] = s ? [s.name, s.text, facts(s, p).join('. ')] : more[id]!
+    this.card.style.setProperty('--q', s ? (s.element === 'random' ? '#f2d25c' : EL_COLOUR[s.element]) : '#9fd6f2'); this.card.innerHTML = `<header><b>${name}</b></header><p class="does">${text}</p>${note ? `<footer>${note}</footer>` : ''}`; this.card.hidden = false
+    const q = el.getBoundingClientRect(); this.card.style.left = `${Math.max(6, Math.min(innerWidth - this.card.offsetWidth - 6, q.left + q.width / 2 - this.card.offsetWidth / 2))}px`; this.card.style.top = `${Math.max(6, (el.closest('.wing') ?? el).getBoundingClientRect().top - this.card.offsetHeight - 6)}px`
+  }
+  say(text: string, tone = 'plain') { const d = document.createElement('div'); d.className = `toast ${tone}`; d.textContent = text; this.toast.append(d); while (this.toast.children.length > 4) this.toast.firstChild!.remove(); setTimeout(() => d.remove(), tone === 'dread' ? 5000 : 3200) }
+  open(p: Panel) { this.panel = p; this.card.hidden = true; this.doll = ''; this.trying = null; this.box.hidden = p === 'none'; this.box.className = `panel p-${p}`; if (p === 'gear') this.gear(); if (p === 'web') this.web(); if (p === 'npc') this.talk(); if (p === 'help') this.help(); if (p === 'shaft') this.shaft(); if (p === 'debtor') this.debtor(null); this.box.scrollTop = 0 }
+  close() { if (this.panel !== 'dead' && this.panel !== 'title') this.open('none') }
+  private on(sel: string, f: (el: HTMLElement) => void) { this.box.querySelectorAll<HTMLElement>(sel).forEach(b => b.addEventListener('click', () => f(b))) }
+  private paint() { this.box.querySelectorAll<HTMLCanvasElement>('[data-ic]').forEach(c => { const [b, r, l] = c.dataset.ic!.split('|'); c.getContext('2d')!.drawImage(icon(b!, +r! as Rarity, c.width, c.height, l === '1'), 0, 0) }) }
+  private changed() { refresh(this.me); this.save() }
+
+  title(saves: { cls: ClassId; level: number } | null, floor: number, start: (cls: ClassId, name: string) => void, resume: () => void) {
+    this.panel = 'title'; this.box.hidden = false; this.box.className = 'panel p-title'
+    let cls: ClassId = 'bulwark'
+    const render = () => {
+      const c = CLASSES[cls]
+      this.box.innerHTML = `<div class="title"><h1>${GAME_TITLE}</h1><p class="lede">The city is bright because something below it is owed. You are the one they send to pay.</p>
+        ${saves ? `<button class="main resume">Continue: level ${saves.level} ${CLASSES[saves.cls].name}${floor ? `, floor ${floor}` : ''}</button>` : ''}
+        <div class="classes" role="radiogroup" aria-label="Class">${(Object.keys(CLASSES) as ClassId[]).map(k => `<button role="radio" aria-checked="${k === cls}" class="cls" data-c="${k}" style="--c:${CLASSES[k].colour}"><canvas width="48" height="54"></canvas><b>${CLASSES[k].name}</b><small>${CLASSES[k].tag}</small></button>`).join('')}</div>
+        <div class="about" style="--c:${c.colour}"><p>${c.blurb}</p><p class="passive">${c.passive}</p><ul>${c.skills.map((s, i) => `<li><kbd>${['LMB', 'Q', 'E', 'R'][i]}</kbd><b>${s.name}</b> ${s.text}</li>`).join('')}</ul></div>
+        <div class="row"><input maxlength="16" placeholder="Name" aria-label="Character name"><button class="main begin">Begin as ${c.name}</button></div>${saves ? '<p class="warn">Beginning a new character replaces the saved one.</p>' : ''}</div>`
+      this.box.querySelectorAll<HTMLElement>('.cls').forEach(b => b.querySelector('canvas')!.getContext('2d')!.drawImage(heroSprite(b.dataset.c as ClassId), -14, -12))
+      this.on('.cls', b => { const n = this.box.querySelector('input')!.value; cls = b.dataset.c as ClassId; render(); this.box.querySelector('input')!.value = n })
+      this.on('.begin', () => start(cls, this.box.querySelector('input')!.value.trim() || 'Nobody')); this.on('.resume', resume)
+    }
+    render()
+  }
+
+  frame(prompt: string) {
+    const { me: p, world: w } = this, c = CLASSES[p.p.cls]
+    this.hud.hidden = this.mini.hidden = this.panel === 'title'; this.orbs.left.hidden = this.orbs.right.hidden = this.panel === 'title' || this.touch; if (!this.orbs.left.hidden) this.orbs.draw(p, performance.now() / 1000)
+    const boss = w.enemies.find(e => ENEMIES[e.kind].boss && e.state !== 'idle')
+    const key = [p.p.name, Math.ceil(p.barrier), Math.ceil(p.hp), p.s.maxHp, Math.floor(p.focus), p.s.maxFocus, p.p.xp, p.p.level, p.p.points, p.p.gold, p.purse, p.pack.length, w.depth, prompt, p.filter, this.gate, w.enemies.length, boss?.hp, p.p.bounty?.done, p.p.bounty?.enemy, p.cds.map(x => x.toFixed(1)), p.wick.toFixed(2), p.gutter > 0, p.dodgeCd.toFixed(1), Math.ceil(p.stam), p.guardDown.toFixed(1), p.block, p.recall.toFixed(1)].join()
+    if (key !== this.hudKey) {
+      this.hudKey = key
+      const cap = stamMax(p.p), tint = (s: Skill) => s.element === 'random' ? '#f2d25c' : EL_COLOUR[s.element], sk = (k: string, pic: string, e: string, cd: number, id: string, dry = false, on = false) => `<div class="sk ${dry ? 'dry' : ''} ${on ? 'on' : ''}" data-sk="${id}" style="--e:${e};--cd:${Math.max(0, Math.min(1, cd)) * 100}%;background-image:${pic.replace(/"/g, "'")}"><kbd>${k}</kbd></div>`
+      const own = (i: number) => { const s = c.skills[i]!; return sk(['LMB', 'Q', 'E', 'R'][i]!, skillPic(p.p.cls, i, tint(s)), tint(s), s.kind === 'beam' ? (p.gutter > 0 ? 1 : 1 - p.wick) : i ? p.cds[i]! / s.cd : 0, String(i), !canPay(p, s)) }
+      this.hud.innerHTML = `<div class="vit"><div class="name">${esc(p.p.name)} <i>Lv ${p.p.level} ${c.name}</i></div>
+        <div class="bar hp"><i style="width:${p.hp / p.s.maxHp * 100}%"></i><s style="width:${Math.min(100, p.barrier / p.s.maxHp * 100)}%"></s><b>${Math.ceil(p.hp)} / ${p.s.maxHp}${p.barrier >= 1 ? ` +${Math.ceil(p.barrier)}` : ''}</b></div>${paysInBlood(p) ? '<div class="blood">Skills cost life</div>' : `<div class="bar fo"><i style="width:${p.focus / p.s.maxFocus * 100}%"></i><b>${Math.floor(p.focus)}</b></div>`}<div class="bar xp"><i style="width:${p.p.xp / xpFor(p.p.level) * 100}%"></i></div>
+        <div class="coin">${p.p.gold} gold${w.depth ? ` <em>carrying ${p.purse} gold, ${p.pack.length}/${PACK_MAX} items</em>` : ''}</div></div>
+        <div class="num nl"><b>${Math.ceil(p.hp)}</b> / ${p.s.maxHp}${p.barrier >= 1 ? ` <em>+${Math.ceil(p.barrier)}</em>` : ''}</div><div class="num nr">${paysInBlood(p) ? 'Gathered blood' : `<b>${Math.floor(p.focus)}</b> / ${p.s.maxFocus}`}</div>
+        <div class="wing wl"><div class="who1"><b>${esc(p.p.name)}</b><span>Level ${p.p.level} ${c.name}</span></div><div class="keys"><button data-o="gear" style="background-image:${extraPic('gear')}" aria-label="Gear"><kbd>I</kbd><span>Gear</span></button><button data-o="web" class="${p.p.points > 0 ? 'lit' : ''}" style="background-image:${extraPic('web')}" aria-label="Web"><kbd>P</kbd><span>Web</span>${p.p.points > 0 ? `<em>${p.p.points}</em>` : ''}</button><button data-o="help" style="background-image:${extraPic('help')}" aria-label="Help"><kbd>H</kbd><span>Help</span></button></div>
+          <div class="purse"><span>${p.p.gold} gold</span>${w.depth ? `<span class="on">+${p.purse} carried</span><span class="on">Pack ${p.pack.length}/${PACK_MAX}</span>` : ''}</div></div>
+        <div class="wing wr"><div class="skills"><div>${own(0)}${cap ? sk('RMB', extraPic('block', '#5f86a8'), '#9fd6f2', p.guardDown > 0 ? p.guardDown / SHIELD.broken : 1 - p.stam / cap, 'block', p.guardDown > 0, p.block) : '<div class="sk none"></div>'}${sk('Shift', extraPic('dash', '#2f7f78'), '#7df0d2', p.dodgeCd / .9, 'dash')}</div><div>${own(1)}${own(2)}${own(3)}${sk('T', extraPic('gate', '#3a6a78'), '#7df0d2', p.recall ? 1 - p.recall / 2.5 : 0, 'gate', !w.depth, p.recall > 0)}</div></div></div>
+        <div class="road" title="Experience"><i style="width:${p.p.xp / xpFor(p.p.level) * 100}%"></i></div>
+        <div class="where"><b>${w.depth ? bandOf(w.depth).name : 'Lanternreach'}</b><span>${w.depth ? `Floor ${w.depth}, ${w.enemies.length} left` : 'City of the Great Lamp'}</span>${w.debtor ? '<span class="bty">Someone is being held here</span>' : ''}${!w.depth && this.gate ? `<span class="bty">Gate open to floor ${this.gate}</span>` : ''}${p.p.bounty ? `<span class="bty">${ENEMIES[p.p.bounty.enemy].name}: ${p.p.bounty.done}/${p.p.bounty.need}</span>` : ''}${w.depth ? `<span class="hint"><kbd>V</kbd> View <kbd>L</kbd> Names: ${['all', 'Tempered and up', 'Storied and up'][p.filter]}</span>` : ''}</div>
+        ${boss ? `<div class="boss"><b>${ENEMIES[boss.kind].name}</b><div class="bar"><i style="width:${Math.max(0, boss.hp / boss.maxHp * 100)}%"></i></div></div>` : ''}
+        ${prompt ? `<div class="prompt"><kbd>F</kbd> ${esc(prompt)}</div>` : ''}`
+    }
+    this.map(); if (this.panel === 'gear') this.drawDoll()
+  }
+  private map() {
+    const w = this.world, m = w.map, p = this.me, c = this.mini.getContext('2d')!
+    if (this.seenMap !== m) { this.seenMap = m; this.seen = new Uint8Array(m.w * m.h) }
+    const seen = this.seen!
+    if (w.depth) for (let y = -7; y <= 7; y++) for (let x = -9; x <= 9; x++) { const a = Math.floor(p.x) + x, b = Math.floor(p.y) + y; if (a >= 0 && b >= 0 && a < m.w && b < m.h) seen[b * m.w + a] = 1 }
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, 152, 120); const t = this.angled && w.depth ? turnOf(m) : null, s = Math.min(152 / (t ?? m).w, 120 / (t ?? m).h); if (t) { c.translate(t.off * s, 0); c.rotate(ANGLE) }
+    for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) { if (w.depth && !seen[y * m.w + x]) continue; const k = solidAt(m, x, y); if (w.depth ? k === 1 : k) continue; c.fillStyle = w.depth ? bandOf(w.depth).moss[0]! : ['#5c8f4a', '#d8bd85', '#c9b8a0'][m.ground[y * m.w + x]!] ?? '#5c8f4a'; c.fillRect(x * s, y * s, s + .3, s + .3) }
+    const dot = (x: number, y: number, col: string, r = 3) => { c.fillStyle = col; c.fillRect(x * s - r / 2, y * s - r / 2, r, r) }
+    if (!w.depth || p.p.folk.pell === 'freed' || seen[Math.floor(m.exit[1]) * m.w + Math.floor(m.exit[0])]) dot(m.exit[0], m.exit[1], '#7df0d2', 4)
+    if (w.debtor && seen[Math.floor(m.cell[1]) * m.w + Math.floor(m.cell[0])]) dot(m.cell[0], m.cell[1], '#ffe08a', 5)
+    for (const d of w.drops) if (d.item && d.item.rarity > 1) dot(d.x, d.y, RARITY_COLOUR[d.item.rarity], 3)
+    for (const e of w.enemies) if (Math.hypot(e.x - p.x, e.y - p.y) < 9 || e.warned || e.title) dot(e.x, e.y, e.overdue ? '#ff3b5c' : '#e08a6a', e.overdue ? 5 : 2)
+    m.props.filter(q => q.kind === 'npc').forEach(q => dot(q.x, q.y, '#ffe08a')); dot(p.x, p.y, '#ffffff', 4)
+  }
+
+  private item(it: Item | undefined, where: string, slot?: Slot) {
+    if (!it) return `<div class="it empty"><small>${slot}</small> Nothing</div>`
+    const worn = this.me.p.gear[slotFor(this.me.p, it)], cmp = where !== 'worn' && worn && it.power ? it.power - worn.power : 0
+    return `<div class="it" style="--q:${RARITY_COLOUR[it.rarity]}">${art(baseOf(it)?.name ?? '', it.rarity, 54, 54)}<div class="hd"><b>${esc(it.name)}${it.forged ? ` +${it.forged}` : ''}</b><small>${RARITY[it.rarity]} ${weightOf(it) ?? ''} ${SLOT_NAME[it.slot]}, item level ${it.ilvl}</small></div><ul>${it.power ? `<li>${it.power} power${cmp ? ` <em class="${cmp > 0 ? 'up' : 'dn'}">${cmp > 0 ? '+' : ''}${cmp.toFixed(1)}</em>` : ''}</li>` : ''}${mods(it.mods)}</ul>
+      ${where === 'shop' ? `<div class="acts"><button data-buy="${it.id}" ${this.me.p.gold < shopPrice(it) ? 'disabled' : ''}>Buy for ${shopPrice(it)}</button></div>` : where === 'worn' ? '' : `<div class="acts"><button data-eq="${it.id}">Equip</button>${where === 'vault' && this.panel === 'npc' ? `<button data-sell="${it.id}">Sell for ${sellValue(it)}</button>` : ''}</div>`}</div>`
+  }
+  private bag() { return this.world.depth ? this.me.pack : this.me.p.stash }
+  private drawDoll() {
+    const f = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.floor(performance.now() / 420) % 4, p = this.me.p, l = lookOf(this.trying ? { cls: p.cls, gear: { ...p.gear, [slotFor(p, this.trying)]: this.trying } } : p), key = l.key + f
+    if (key === this.doll) return
+    this.doll = key; const c = this.box.querySelector<HTMLCanvasElement>('.doll')?.getContext('2d'); if (!c) return
+    c.drawImage(alcove(l.cls, PORTRAIT.w, PORTRAIT.h), 0, 0); c.drawImage(portrait(l, f), 0, 0)
+  }
+  /** Details for one item, with the real totals you would have after the swap. */
+  private showCard(el: HTMLElement, it: Item, isWorn: boolean) {
+    const p = this.me.p, to = isWorn ? el.dataset.worn as Slot : slotFor(p, it), now = derive(p), then = derive({ ...p, gear: { ...p.gear, [to]: isWorn ? undefined : it } }), blood = paysInBlood(this.me)
+    const diff = COMPARE.flatMap(([k, n, u]) => { const d = +((then[k] as number) - (now[k] as number)).toFixed(1); return d && !(blood && k.startsWith('focus') || blood && k === 'maxFocus') ? [`<div class="${d > 0 ? 'up' : 'dn'}"><dt>${n}</dt><dd>${d > 0 ? '+' : ''}${d}${u}</dd></div>`] : [] }).join('')
+    const old = p.gear[to]
+    this.card.style.setProperty('--q', RARITY_COLOUR[it.rarity])
+    this.card.innerHTML = `<header><b>${esc(it.name)}${it.forged ? ` +${it.forged}` : ''}</b><small>${RARITY[it.rarity]} ${weightOf(it) ?? ''} ${SLOT_NAME[it.slot]}, item level ${it.ilvl}</small></header>${it.power ? `<p class="pow"><b>${it.power}</b> power</p>` : ''}<ul>${mods(it.mods)}</ul>
+      ${isWorn ? '' : `<h4>${old ? `Instead of ${esc(old.name)}` : 'If you put it on'}</h4><dl>${diff || '<div><dt>No change</dt></div>'}</dl>`}${this.touch ? `<footer class="do">${isWorn ? '<button class="main" data-do>Take off</button>' : '<button class="main" data-do>Equip</button><button data-drop>Drop</button>'}</footer>` : `<footer>${isWorn ? 'Worn. Click to take off.' : 'Click to equip. Right-click to drop.'}</footer>`}`
+    this.card.hidden = false
+    const q = el.getBoundingClientRect(), w = this.card.offsetWidth, h = this.card.offsetHeight
+    // Keep clear of the character, who is trying the item on: below the item, else above, else beside it.
+    const under = q.bottom + 6 + h < innerHeight - 6, over = q.top - 6 - h > 6, beside = isWorn || !(under || over), store = this.box.querySelector('.store')!.getBoundingClientRect()
+    const x = beside ? (q.right + 10 + w < innerWidth - 6 ? q.right + 10 : q.left - w - 10) : Math.max(store.left, Math.min(q.left, store.right - w)), y = beside ? q.top : under ? q.bottom + 6 : q.top - 6 - h
+    this.card.style.left = `${Math.max(6, Math.min(innerWidth - w - 6, x))}px`; this.card.style.top = `${Math.max(6, Math.min(innerHeight - h - 6, y))}px`
+  }
+  gear() {
+    const p = this.me.p, s = this.me.s, deep = this.world.depth > 0, bag = this.bag(), max = deep ? PACK_MAX : STASH_MAX, c = CLASSES[p.cls], blood = paysInBlood(this.me)
+    const scroll = this.box.querySelector('.cells')?.scrollTop ?? 0, st = (n: string, v: string) => `<div><dt>${n}</dt><dd>${v}</dd></div>`, sign = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(0)}%`
+    const slot = (k: Slot) => {
+      const it = p.gear[k], [label, w, h] = SLOT_ART[k], long = k === 'weapon' || k === 'off'
+      return it ? `<button class="slot s-${k} r${it.rarity}" data-worn="${k}" style="--q:${RARITY_COLOUR[it.rarity]}" aria-label="${label}: ${esc(it.name)}. Take off">${art(baseOf(it)?.name ?? '', it.rarity, w, h, 2, long)}</button>`
+        : `<div class="slot empty s-${k}" data-slot="${k}">${art(k === 'weapon' ? c.weapon : GHOST[k], 0, w, h, 2, long)}<span>${label}</span></div>`
+    }
+    this.box.innerHTML = `<button class="x" aria-label="Close">Close</button><h2>${esc(p.name)} <small>Level ${p.level} ${c.name}</small></h2><div class="kit"><section>
+        <div class="rig"><div class="side">${slot('weapon')}${slot('hands')}${slot('boots')}</div><div class="stage"><canvas class="doll" width="${PORTRAIT.w}" height="${PORTRAIT.h}" role="img" aria-label="${c.name} wearing the equipped gear"></canvas>${slot('ring')}${slot('ring2')}${slot('charm')}</div><div class="side">${slot('helm')}${slot('body')}${slot('off')}</div></div>
+        <div class="stats"><div><h3>Offence</h3><dl>${st('Power', String(s.power))}${st('Damage', sign(s.dmgPct))}${st('Elemental', sign(s.elePct))}${st('Critical', `${s.crit.toFixed(1)}%`)}${st('Critical damage', sign(s.critMult))}</dl></div>
+        <div><h3>Defence</h3><dl>${st('Life', String(s.maxHp))}${st('Armour', s.armour.toFixed(0))}${st('Life per second', s.regen.toFixed(1))}${st('Leech', `${s.leech.toFixed(1)}%`)}${st('Reflect', `${s.thorns}%`)}</dl></div>
+        <div><h3>Other</h3><dl>${blood ? st('Skills cost', 'Life') : st('Focus', String(s.maxFocus))}${st('Luck', s.luck.toFixed(0))}${st('Move speed', sign(s.speed))}${st('Cooldown', `${s.cdr.toFixed(0)}%`)}${st('Overdue slain', `${p.overdueSlain}, lost to ${p.overdueLosses}`)}</dl></div></div></section>
+      <section class="store"><h3>${deep ? 'Pack' : 'Vault'} <small>${bag.length}/${max}</small></h3><p class="note">${deep ? 'Lost if you die here. Open a gate home to bank it.' : 'Safe. Nothing below can touch it.'} ${this.touch ? 'Tap an item to compare, equip or drop it.' : 'Right-click to drop.'}</p>
+        <div class="cells">${Array.from({ length: max }, (_, i) => { const it = bag[i]; return it ? `<button class="cell r${it.rarity}" data-eq="${it.id}" style="--q:${RARITY_COLOUR[it.rarity]}" aria-label="${esc(it.name)}. Equip">${art(baseOf(it)?.name ?? '', it.rarity, 50, 50)}</button>` : '<div class="cell"></div>' }).join('')}</div>
+        <p class="coins">${p.gold} gold${deep && this.me.purse ? `, carrying ${this.me.purse}` : ''}</p></section></div>`
+    this.trying = null; this.paint(); this.doll = ''; this.drawDoll(); this.card.hidden = true; this.box.querySelector('.cells')!.scrollTop = scroll
+    const hover = (sel: string, find: (e: HTMLElement) => Item | undefined, isWorn: boolean) => this.box.querySelectorAll<HTMLElement>(sel).forEach(e => {
+      const match = (on: boolean) => { const it = find(e); if (it && !isWorn) this.box.querySelector(`.s-${slotFor(p, it)}`)?.classList.toggle('target', on) }
+      const show = () => { const it = find(e); if (it) { this.showCard(e, it, isWorn); if (!isWorn) this.trying = it; match(true) } }, hide = () => { this.card.hidden = true; this.trying = null; match(false) }
+      e.setAttribute('aria-describedby', 'card'); e.onpointerenter = q => { if (q.pointerType !== 'touch') show() }; e.onfocus = () => { if (e.matches(':focus-visible')) show() }; e.onpointerleave = q => { if (q.pointerType !== 'touch') hide() }; e.onblur = () => { if (!this.touch) hide() }
+    })
+    hover('[data-eq]', e => bag.find(i => i.id === e.dataset.eq), false); hover('[data-worn]', e => p.gear[e.dataset.worn as Slot], true)
+    this.box.querySelector<HTMLElement>('.cells')!.onscroll = () => { this.card.hidden = true; this.trying = null }
+    const wear = (id: string) => { equip(p, bag, id); this.changed(); this.gear() }, drop = (id: string) => { if (dropItem(this.world, this.me, bag, id)) { this.save(); this.gear(); if (!deep) this.say('On the ground. It will be gone when you leave the city.') } }
+    const shed = (k: Slot) => { if (unequip(p, bag, k, max)) { this.changed(); this.gear() } else this.say(deep ? 'Your pack is full.' : 'The vault is full.', 'bad') }
+    /** By touch, the first tap shows the details and the choice is made on the card. */
+    const offer = (el: HTMLElement, it: Item | undefined, isWorn: boolean) => {
+      if (!it) return
+      this.box.querySelectorAll('.target').forEach(q => q.classList.remove('target')); el.classList.add('target'); this.trying = isWorn ? null : it; this.showCard(el, it, isWorn)
+      this.card.querySelector<HTMLElement>('[data-do]')!.onclick = () => isWorn ? shed(el.dataset.worn as Slot) : wear(it.id)
+      const d = this.card.querySelector<HTMLElement>('[data-drop]'); if (d) d.onclick = () => drop(it.id)
+    }
+    this.box.onclick = e => { if (this.touch && !(e.target as HTMLElement).closest('[data-eq],[data-worn]')) { this.card.hidden = true; this.trying = null; this.box.querySelectorAll('.target').forEach(q => q.classList.remove('target')) } }
+    this.on('.x', () => this.close()); this.on('[data-eq]', b => { if (this.touch) offer(b, bag.find(i => i.id === b.dataset.eq), false); else wear(b.dataset.eq!) })
+    this.box.querySelectorAll<HTMLElement>('[data-eq]').forEach(b => b.addEventListener('contextmenu', e => { e.preventDefault(); if (!this.touch) drop(b.dataset.eq!) }))
+    this.on('[data-worn]', b => { if (this.touch) offer(b, p.gear[b.dataset.worn as Slot], true); else shed(b.dataset.worn as Slot) })
+  }
+
+  web() {
+    const p = this.me.p, v = this.view, FULL = 2240, start = TREE[CLASSES[p.cls].startNode]!
+    if (!v.z) { v.z = this.touch ? 4.4 : 2.6; v.x = -start.x * .8; v.y = -start.y * .8 }
+    this.box.innerHTML = `<button class="x" aria-label="Close">Close</button><h2>The Web <small>${p.points < 0 ? `You owe ${-p.points} point${p.points === -1 ? '' : 's'}` : `${p.points} point${p.points === 1 ? '' : 's'} to spend`}, ${p.nodes.length} of ${TREE_NODES.length} taken</small></h2><div class="find"><input type="search" placeholder="Find: luck, armour, Avalanche" aria-label="Find nodes" value="${esc(this.find)}"><button data-fit>Show all</button><button data-me>My start</button></div><svg viewBox="${-FULL / 2} ${-FULL / 2} ${FULL} ${FULL}" tabindex="0" aria-label="Passive skill web"><g class="v"></g></svg><div class="tip">One point each level. Select a node beside one you own. Drag to pan, ${this.touch ? 'pinch' : 'scroll'} to zoom.</div>`
+    const g = this.box.querySelector<SVGGElement>('.v')!, svg = this.box.querySelector('svg')!, tip = this.box.querySelector<HTMLElement>('.tip')!, field = this.box.querySelector('input')!
+    const own = new Set(p.nodes), cols = ['#6fa8c9', '#9fe3ff', '#e0635c', '#8fd694', '#e8743c', '#ff9b52', '#f2d25c', '#c58bff']
+    const words = (n: typeof start) => n.text ?? Object.entries(n.mods).map(([k, x]) => modLine(k, x!)).join(', ')
+    g.innerHTML = TREE_NODES.flatMap(n => n.links.filter(l => l > n.id).map(l => { const o = TREE[l]!; return `<line x1="${n.x}" y1="${n.y}" x2="${o.x}" y2="${o.y}" class="${own.has(n.id) && own.has(l) ? 'on' : own.has(n.id) || own.has(l) ? 'near' : ''}"/>` })).join('') +
+      TREE_NODES.map(n => { const r = { small: 8, notable: 14, keystone: 21 }[n.kind]; return `<g data-n="${n.id}" class="n ${n.kind} ${own.has(n.id) ? 'own' : canAllocate(p, n.id) ? 'can' : ''}" style="--c:${cols[n.arm]}" transform="translate(${n.x} ${n.y})">${n.kind === 'small' ? `<circle r="${r}"/>` : `<rect x="${-r}" y="${-r}" width="${r * 2}" height="${r * 2}" transform="rotate(45)"/>`}${n.kind === 'keystone' ? `<text y="42">${n.name}</text>` : ''}</g>` }).join('')
+    const apply = () => g.setAttribute('transform', `scale(${v.z}) translate(${v.x} ${v.y})`); apply()
+    const search = () => { this.find = field.value; const q = field.value.trim().toLowerCase(); svg.classList.toggle('finding', !!q); g.querySelectorAll<SVGElement>('[data-n]').forEach(e => { const n = TREE[e.dataset.n!]!; e.classList.toggle('hit', !!q && `${n.name} ${words(n)}`.toLowerCase().includes(q)) }) }; field.oninput = search; search()
+    let drag: [number, number] | null = null, moved = 0
+    // fingers: one drags, two pinch, and a tap finds the nearest node and offers it
+    const tips = new Map<number, [number, number]>()
+    const zoom = (cx: number, cy: number, f: number) => { const q = svg.getBoundingClientRect(), k = FULL / Math.min(q.width, q.height), x = (cx - q.left - q.width / 2) * k, y = (cy - q.top - q.height / 2) * k, was = v.z; v.z = Math.max(.9, Math.min(6, v.z * f)); v.x += x / v.z - x / was; v.y += y / v.z - y / was; apply() }
+    const offer = (cx: number, cy: number) => {
+      const q = svg.getBoundingClientRect(), k = FULL / Math.min(q.width, q.height) / v.z, x = (cx - q.left - q.width / 2) * k - v.x, y = (cy - q.top - q.height / 2) * k - v.y, n = [...TREE_NODES].sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0]!
+      g.querySelectorAll('.sel').forEach(e => e.classList.remove('sel')); if (Math.hypot(n.x - x, n.y - y) > 30 * k) return
+      g.querySelector(`[data-n="${n.id}"]`)!.classList.add('sel'); const can = !own.has(n.id) && canAllocate(p, n.id)
+      tip.innerHTML = `${can ? '<button class="main">Take</button>' : ''}<b style="color:${cols[n.arm]}">${n.name}</b> <small>${n.kind === 'small' ? '' : n.kind}</small> ${words(n)}${own.has(n.id) ? ' <small>Owned</small>' : can ? '' : ' <small>Not within reach yet</small>'}`
+      const b = tip.querySelector('button'); if (b) b.onclick = () => { if (allocate(p, n.id)) { this.changed(); this.web() } }
+    }
+    svg.onpointercancel = e => { tips.delete(e.pointerId); drag = null }
+    svg.onpointerdown = e => { if (e.pointerType === 'touch') { tips.set(e.pointerId, [e.clientX, e.clientY]); if (tips.size > 1) { drag = null; moved = 99; return } } drag = [e.clientX, e.clientY]; moved = 0 }
+    svg.onpointermove = e => {
+      if (tips.has(e.pointerId)) {
+        const other = [...tips].find(([id]) => id !== e.pointerId)?.[1], was = tips.get(e.pointerId)!; tips.set(e.pointerId, [e.clientX, e.clientY])
+        if (other) { zoom((e.clientX + other[0]) / 2, (e.clientY + other[1]) / 2, Math.hypot(e.clientX - other[0], e.clientY - other[1]) / Math.max(20, Math.hypot(was[0] - other[0], was[1] - other[1]))); return }
+      }
+      if (drag) { const k = FULL / Math.min(svg.clientWidth, svg.clientHeight) / v.z, dx = e.clientX - drag[0], dy = e.clientY - drag[1]; moved += Math.abs(dx) + Math.abs(dy); v.x += dx * k; v.y += dy * k; drag = [e.clientX, e.clientY]; apply() }
+      const id = (e.target as Element).closest<SVGElement>('[data-n]')?.dataset.n
+      if (id && e.pointerType !== 'touch') { const n = TREE[id]!; tip.innerHTML = `<b style="color:${cols[n.arm]}">${n.name}</b> <small>${n.kind === 'small' ? '' : n.kind}</small> ${words(n)}${own.has(id) ? ' <small>Owned</small>' : canAllocate(p, id) ? ' <small>Click to take</small>' : ''}` }
+    }
+    svg.onpointerup = e => { tips.delete(e.pointerId); drag = null; if (e.pointerType === 'touch') { if (moved < 14) offer(e.clientX, e.clientY); return } if (moved > 6) return; const id = (e.target as Element).closest<SVGElement>('[data-n]')?.dataset.n; if (id && allocate(p, id)) { this.changed(); this.web() } }
+    svg.onpointerleave = e => { tips.delete(e.pointerId); drag = null }
+    svg.onwheel = e => { e.preventDefault(); const q = svg.getBoundingClientRect(), k = FULL / Math.min(q.width, q.height), mx = (e.clientX - q.left - q.width / 2) * k, my = (e.clientY - q.top - q.height / 2) * k, was = v.z; v.z = Math.max(.9, Math.min(6, v.z * (e.deltaY < 0 ? 1.12 : .89))); v.x += mx / v.z - mx / was; v.y += my / v.z - my / was; apply() }
+    this.on('.x', () => this.close()); this.on('[data-fit]', () => { v.x = v.y = 0; v.z = 1; apply() }); this.on('[data-me]', () => { v.z = this.touch ? 4.4 : 2.6; v.x = -start.x * .8; v.y = -start.y * .8; apply() })
+  }
+  /** Where the shaft can take you: where you left off, or the top of any dungeon you have reached. */
+  shaft() {
+    const p = this.me.p, tops = DUNGEONS.length && Array.from({ length: Math.ceil(p.deepest / 3) }, (_, i) => i * 3 + 1).filter(d => d < p.floor)
+    const row = (d: number, main: boolean) => `<button class="${main ? 'main' : ''}" data-d="${d}"><b>Floor ${d}</b> ${bandOf(d).name}${main && p.deepest ? '<small>where you left off</small>' : ''}</button>`
+    this.box.innerHTML = `<button class="x" aria-label="Close">Close</button><h2>The Shaft</h2><p>${p.deepest ? 'Every time you go down, the floors have moved.' : 'Everyone starts at the top.'}</p>${this.gate ? `<div class="gate"><p>Your gate to floor ${this.gate} is still open. It leads back to exactly where you were.</p><button class="main" data-back>Step through the gate</button><p class="note">Going down the shaft instead closes it.</p></div>` : ''}<div class="floors">${row(p.floor, !this.gate)}${(tops || []).map(d => row(d, false)).reverse().join('')}</div>
+      ${p.grudge ? `<p class="dread">${esc(p.grudge.name)} is on floor ${p.grudge.depth}, wearing ${p.grudge.gear.length} of your things.${p.floor === p.grudge.depth ? '' : ` <button data-d="${p.grudge.depth}">Go after it</button>`}</p>` : ''}
+      ${DUNGEONS.map((n, i) => ({ n, i, left: DEBTORS.filter(d => Math.floor((d.floor - 1) / 3) === i && !p.folk[d.id]).length })).filter(q => q.left && p.deepest > q.i * 3).map(q => `<p class="note">Still held in ${q.n.startsWith('The') ? q.n : 'the ' + q.n}, floors ${q.i * 3 + 1} to ${q.i * 3 + 3}: ${q.left}</p>`).join('')}`
+    this.on('.x', () => this.close()); this.on('[data-d]', b => { this.close(); this.travel(+b.dataset.d!) }); this.on('[data-back]', () => { this.close(); this.back() })
+  }
+  /** The conversation with someone who is held below. `done` is set once it is settled. */
+  debtor(done: 'freed' | 'taken' | null) {
+    const d = DEBTORS.find(q => q.id === this.held)!, me = this.me, can = canFree(me, d.id), keep = keepsake(me.p), echo = d.echo && me.p.folk[d.echo.who] ? d.echo[me.p.folk[d.echo.who]!] : '', cost = d.id === 'orr' ? `${freeCost(me.p)} gold. You have ${me.p.gold + me.purse}.` : d.id === 'wenna' ? (keep ? `The orchard keeps your ${esc(me.p.gear[keep]!.name)}.` : 'You are not wearing anything it wants. A weapon does not count.') : d.cost
+    this.box.innerHTML = `<button class="x" aria-label="Close">Close</button><div class="who"><canvas width="60" height="56"></canvas><div><h2>${d.name} <small>${d.role}</small></h2>${done ? `<blockquote>${done === 'freed' ? d.freed : d.taken}</blockquote>` : [...d.story, ...(echo ? [echo] : [])].map(t => `<p>${t}</p>`).join('') + `<blockquote>${d.plea}</blockquote>`}</div></div>
+      ${done ? `<p class="${done === 'freed' ? 'perk' : 'note'}">${done === 'freed' ? d.perk : d.gone}</p><button class="main" data-leave>Go on</button>` : `<div class="choice"><button data-free ${can ? '' : 'disabled'}><b>Pay, and let them go</b><span>${cost}</span></button><button data-take><b>Collect what they owe</b><span>${d.reward}</span></button></div><button data-leave>Not yet</button>`}`
+    const c = this.box.querySelector('canvas')!.getContext('2d')!; if (done !== 'taken') { const s = debtorSprite(d.id, 2); c.drawImage(s, 30 - s.width / 2, 52 - s.ay) }
+    this.on('.x', () => this.close()); this.on('[data-leave]', () => this.close())
+    for (const [sel, free] of [['[data-free]', true], ['[data-take]', false]] as const) this.on(sel, () => { if (settle(this.world, me, d.id, free)) { this.save(); this.debtor(free ? 'freed' : 'taken') } })
+  }
+
+  talk() {
+    const p = this.me.p, n = this.npc < NPCS.length ? NPCS[this.npc]! : DEBTORS[this.npc - NPCS.length]!, fates = Object.values(p.folk), mood = fates.filter(f => f === 'taken').length > fates.filter(f => f === 'freed').length ? 'taken' : 'freed'
+    let line = n.lines[this.line % n.lines.length]!
+    if (this.npc < NPCS.length) { if (fates.length && this.line % 2 === 0) line = MOOD[mood][n.id]!; else if (!fates.length && n.id === 'sister') line = 'There are people held in the Ossuary. Not bones. People. Nobody goes back for them once they can go deeper.' }
+    const tie = TIES[n.id], fate = tie && p.folk[tie.who]; if (fate && this.line % 3 !== 2) line = tie[fate]
+    let body = ''
+    if (n.actions.includes('guild')) body += `<h3>Guilds</h3><div class="guilds">${(Object.keys(GUILDS) as GuildId[]).map(k => { const g = GUILDS[k]; return `<div class="guild" style="--c:${g.colour}"><b>${g.name}</b><i>${g.motto}</i><p>${g.about}</p><p class="perk">${g.perk}</p>${p.guild === k ? `<span>Member, rank ${guildRank(p)} (${p.standing} standing)</span>` : `<button data-g="${k}">${p.guild ? 'Switch, standing resets' : 'Join'}</button>`}</div>` }).join('')}</div>`
+    if (n.actions.includes('bounty')) { const b = p.bounty; body += `<h3>Bounty board</h3>${b ? `<p>Clear ${b.need} ${ENEMIES[b.enemy].name}s (${b.done}/${b.need}). Weak to ${ENEMIES[b.enemy].weak.map(e => ELEMENT_NAME[e].toLowerCase()).join(' and ')}. Pays ${b.gold} gold and ${b.xp} experience.</p>${b.done >= b.need ? '<button class="main" data-claim>Collect pay</button>' : ''}` : '<button data-bounty>Take a bounty</button>'}` }
+    if (n.actions.includes('smith')) body += `<h3>Reforge worn gear</h3><p class="note">Each reforge improves an item by 8%, up to five times. You have ${p.gold} gold.</p>${SLOTS.filter(s => p.gear[s]).map(s => { const it = p.gear[s]!; return `<div class="line">${art(baseOf(it)?.name ?? '', it.rarity, 40, 40)}<span style="color:${RARITY_COLOUR[it.rarity]}">${esc(it.name)} +${it.forged}</span><button data-f="${s}" ${it.forged >= 5 || p.gold < forgeCost(it) ? 'disabled' : ''}>${it.forged >= 5 ? 'Finished' : `Reforge for ${forgeCost(it)}`}</button></div>` }).join('') || '<p>You have nothing on. The vault may have a spare.</p>'}`
+    if (n.actions.includes('vault')) body += `<h3>Vault ${p.stash.length}/${STASH_MAX}</h3>${p.gear.weapon ? '' : '<button class="main" data-loan>Borrow a weapon</button>'}<div class="grid">${p.stash.map(i => this.item(i, 'vault')).join('') || '<p class="note">Empty for now.</p>'}</div>`
+    if (n.actions.includes('respec')) body += `<h3>Unpick the web</h3><p>Return every point you have spent. Costs ${respecCost(p)} gold.</p><button data-r ${p.nodes.length < 2 || p.gold < respecCost(p) ? 'disabled' : ''}>Unpick everything</button>`
+    if (n.actions.includes('shop')) { this.shelf ??= restock(p, this.r); body += `<h3>For sale</h3><p class="note">You have ${p.gold} gold. New stock each time you come home.</p><div class="grid">${this.shelf.map(i => this.item(i, 'shop')).join('') || '<p class="note">All sold.</p>'}</div>` }
+    this.box.innerHTML = `<button class="x" aria-label="Close">Close</button><h2>${n.name} <small>${n.role}</small></h2><blockquote>${line}</blockquote>${'perk' in n ? `<p class="perk">${n.perk}</p>` : ''}${body}`
+    this.paint()
+    const re = () => { this.changed(); this.talk() }
+    this.on('.x', () => this.close()); this.on('[data-g]', b => { joinGuild(p, b.dataset.g as GuildId); re() }); this.on('[data-bounty]', () => { newBounty(p, this.r); re() })
+    this.on('[data-claim]', () => { claimBounty(p); this.say('Paid in full.', 'good'); re() }); this.on('[data-f]', b => { forge(p, b.dataset.f as Slot); re() }); this.on('[data-r]', () => { respec(p); re() })
+    this.on('[data-eq]', b => { equip(p, p.stash, b.dataset.eq!); re() }); this.on('[data-sell]', b => { sell(p, b.dataset.sell!); re() })
+    this.on('[data-buy]', b => { if (buy(p, this.shelf!, b.dataset.buy!)) this.say('Sent to your vault.', 'good'); else this.say('The vault is full.', 'bad'); re() })
+    this.on('[data-loan]', () => { p.gear.weapon = starterWeapon(p.cls); re() })
+  }
+  help() {
+    const keys = ['all', 'Tempered and up', 'Storied and up'], full = document.fullscreenEnabled && !document.fullscreenElement
+    this.box.innerHTML = `<button class="x" aria-label="Close">Close</button><h2>How it works</h2>${this.touch ? `<ul class="help"><li><b>Left thumb</b> move. The stick appears wherever you put your thumb.</li><li><b>Attack</b> hold the big button. It picks the nearest enemy for you.</li><li><b>Skills</b> tap to use one on the nearest enemy, or drag and let go to aim it yourself. Dragging works on the attack too.</li><li><b>Block</b> appears if you carry a shield. Hold it to stop attacks from the front. It costs stamina.</li><li><b>Dash</b> goes the way you are moving. You are untouchable for a moment, and it breaks you out of roots.</li><li><b>Items</b> tap a name on the ground, or the button that appears when you are close.</li><li><b>Gate home</b> stand still for 2.5 seconds without being hit. The gate stays open, so you can come back to the same spot.</li><li>Fall, and you start again one floor higher. Go home alive, and you keep your floor.</li></ul>
+      <div class="opts"><button data-flip>Dungeon view: ${this.angled ? 'angled' : 'straight'}</button><button data-names>Item names: ${keys[this.me.filter]}</button>${full ? '<button data-full>Full screen</button>' : ''}</div>` : `<ul class="help"><li><kbd>W A S D</kbd> move, mouse aims</li><li><kbd>LMB</kbd> <kbd>Q</kbd> <kbd>E</kbd> <kbd>R</kbd> skills. Hold the attack: most classes build up to a bigger final blow</li><li><kbd>RMB</kbd> hold to raise a shield, if you carry one in your other hand. It stops attacks from the front and costs stamina. Raise it just in time and the attacker is stunned</li><li><kbd>Shift</kbd> dash. You are untouchable for a moment, and it breaks you out of roots</li><li><kbd>F</kbd> pick up, talk, take the stairs. Or click an item's name to pick it up.</li><li><kbd>L</kbd> hide the names of common items</li><li><kbd>V</kbd> switch dungeons between the angled and the straight view</li><li><kbd>T</kbd> open a gate home. Stand still for 2.5 seconds without being hit. The gate stays open, so you can come back to the same spot.</li><li><kbd>I</kbd> gear. Right-click an item there to drop it.</li><li>Fall, and you start again one floor higher. Go home alive, and you keep your floor.</li></ul>`}
+      <h3>Sound</h3><div class="sound"><label>Music <input type="range" min="0" max="1" step=".05" value="${volume.music}" data-vol="music"></label><label>Effects <input type="range" min="0" max="1" step=".05" value="${volume.effects}" data-vol="effects"></label><button data-mute aria-pressed="${volume.mute}"><kbd>M</kbd> ${volume.mute ? 'Sound is off' : 'Sound is on'}</button></div>
+      <h3>Know your enemy</h3><table><tr><th>Enemy</th><th>Weak to</th><th>Resists</th><th>How it fights</th></tr>${DUNGEONS.map((name, i) => { const met = [...ROSTER[i]!, MASTER[i]!].filter(k => ENEMIES[k].minDepth <= Math.max(1, this.me.p.deepest)); return `<tr><th colspan="4" class="den">${name} <small>floors ${i * 3 + 1} to ${i * 3 + 3}</small></th></tr>${met.map(k => ENEMIES[k]).map(e => `<tr><td title="${e.lore}">${e.boss ? `<b>${e.name}</b>` : e.name}</td><td>${e.weak.map(x => `<span style="color:${EL_COLOUR[x]}">${ELEMENT_NAME[x]}</span>`).join(', ')}</td><td>${e.resist.map(x => ELEMENT_NAME[x]).join(', ')}</td><td>${e.trick}</td></tr>`).join('') || '<tr><td colspan="4" class="note">You have not been this deep.</td></tr>'}` }).join('')}</table>
+      <h3 class="dread">Overdue</h3><p>Rarely, something below has grown far past its floor. It glows red and you will be warned. Die to it and you lose <b>everything you carry and everything you wear</b>. It stays on that floor with a name, wearing your things, until you go back and take them. Beat any Overdue for the best equipment in the game. Your level, web and vault are always safe.</p>`
+    this.box.querySelectorAll<HTMLInputElement>('[data-vol]').forEach(r => { r.oninput = () => { volume[r.dataset.vol as 'music' | 'effects'] = +r.value; applyVolume() } }); this.on('[data-mute]', () => { volume.mute = !volume.mute; applyVolume(); this.help() })
+    this.on('[data-flip]', () => { this.flip(); this.help() }); this.on('[data-names]', () => { this.me.filter = (this.me.filter + 1) % 3; this.help() })
+    this.on('[data-full]', () => { void document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(() => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape')).catch(() => { /* the browser said no */ }).finally(() => this.help()) })
+    this.on('.x', () => this.close())
+  }
+  dead(overdue: boolean, lost: Item[], gold: number, by: string, home: () => void) {
+    this.panel = 'dead'; this.box.hidden = false; this.box.className = `panel p-dead ${overdue ? 'over' : ''}`
+    this.box.innerHTML = `<h2>${overdue ? 'Collected' : 'You fell'}</h2><p>${overdue ? `${this.me.p.grudge ? `<b>${esc(this.me.p.grudge.name)}</b>, an Overdue ${by},` : `The Overdue ${by}`} took everything you had on you. It is still down there on floor ${this.world.depth}, wearing it.` : `${by} ended the run. What you were carrying is gone. What you were wearing came home.`}</p><p class="note">You will go back in at floor ${this.me.p.floor}.</p><ul class="lost">${gold ? `<li>${gold} gold</li>` : ''}${lost.map(i => `<li style="color:${RARITY_COLOUR[i.rarity]}">${esc(i.name)}</li>`).join('') || (gold ? '' : '<li>Nothing lost</li>')}</ul><button class="main">Wake in Lanternreach</button>`
+    this.on('.main', home)
+  }
+}
+export { bankHaul }
