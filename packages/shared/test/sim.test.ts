@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { canUse, retrain, allocate, BASES, bankHaul, dungeonOf, MASTER, ROSTER, CLASSES, derive, die, ENEMIES, equip, flow, makeCity, makePlayer, makeWorld, newProfile, NPCS, noInput, overdueChance, respec, rollItem, slotFor, SLOT_AFFIXES, spawn, step, TREE, TREE_NODES, unequip , DEBTORS, dropItem, gainXp, inHouse, reachable, settle, solidAt, upgrade, xpFor } from '../src/index.ts'
+import { cleanCarried, cleanProfile, canUse, retrain, allocate, BASES, bankHaul, dungeonOf, MASTER, ROSTER, CLASSES, derive, die, ENEMIES, equip, flow, makeCity, makePlayer, makeWorld, newProfile, NPCS, noInput, overdueChance, respec, rollItem, slotFor, SLOT_AFFIXES, spawn, step, TREE, TREE_NODES, unequip , DEBTORS, dropItem, gainXp, inHouse, reachable, settle, solidAt, upgrade, xpFor } from '../src/index.ts'
 import type { ClassId, Profile, World } from '../src/index.ts'
 
 const run = (w: World, secs: number, inp = noInput()) => { for (let t = 0; t < secs * 60; t++) step(w, { a: inp }, 1 / 60) }
@@ -301,4 +301,16 @@ test('most hand-held finds suit the finder', () => { const r = { s: 5 }; let min
 test('a monk with a staff strikes further away, in its element, and the third blow runs on', () => {
   const hit = (staff: string | null, dx: number, secs = .2) => { const { w, pl } = arena('stillhand'); ring(w, pl.x, pl.y, 9); if (staff) pl.p.gear.weapon = { ...pl.p.gear.weapon!, name: 'Honest ' + staff }; const e = post(w, pl.x + dx, pl.y), i = noInput(); i.ax = 1; i.ay = 0; i.use[0] = true; const seen = new Set<string>(); for (let t = 0; t < secs * 60; t++) { step(w, { a: i }, 1 / 60); for (const q of w.events) if (q.t === 'fx') seen.add(q.element); w.events = [] } return { hurt: 1e6 - e.hp, seen } }
   assert.equal(hit(null, 3.2).hurt, 0); const s = hit('Storm Staff', 3.2); assert.ok(s.hurt > 0); assert.deepEqual([...s.seen], ['storm']); assert.ok(hit('Frost Staff', 1).seen.has('frost'))
+})
+
+test('a moved character arrives whole, and a hostile one cannot get in', () => {
+  const r = { s: 8 }, p = newProfile('duellist', 'Ash'); p.level = 20; p.points = 6; p.deepest = 16; p.floor = 15; p.gold = 321; p.born = 5; p.guild = 'ledger'; p.folk = { orr: 'freed' }
+  for (let i = 0; i < 40; i++) p.stash.push(rollItem(r, 20, 60)); for (let i = 0; i < 6; i++) { const n = TREE_NODES.find(q => !p.nodes.includes(q.id) && q.links.some(l => p.nodes.includes(l)))!; p.nodes.push(n.id) }
+  p.grudge = { kind: 'rustling', level: 9, depth: 4, name: 'Old Teeth', gear: [rollItem(r, 5, 0)] }
+  const q = cleanProfile(JSON.parse(JSON.stringify(p)))!, bare = (x: typeof p) => JSON.stringify({ ...x, nodes: [...x.nodes].sort(), gear: Object.entries(x.gear).map(([k, i]) => [k, { ...i, id: 0 }]), stash: x.stash.map(i => ({ ...i, id: 0 })), grudge: { ...x.grudge, gear: x.grudge!.gear.map(i => ({ ...i, id: 0 })) } }, Object.keys({ ...x, id: 0, slot: 0, rarity: 0, ilvl: 0, power: 0, mods: 0, forged: 0, kind: 0, depth: 0, orr: 0 }).sort())
+  assert.equal(bare(q), bare(p)); assert.equal(derive(q).maxHp, derive(p).maxHp); assert.deepEqual(q.stash.map(i => i.mods), p.stash.map(i => i.mods)); assert.equal(new Set(q.stash.map(i => i.id)).size, 40)
+  for (const bad of [null, 3, 'x', [], {}, { v: 1 }, { v: 1, cls: '__proto__' }, { v: 1, cls: 'constructor' }, { v: 2, cls: 'duellist' }]) assert.equal(cleanProfile(bad), null)
+  const evil = cleanProfile({ v: 1, cls: 'bulwark', name: '<img src=x onerror=alert(1)>', level: 1e99, gold: 'lots', nodes: ['zzz', 'toString', TREE_NODES.at(-1)!.id], gear: { weapon: { name: '"><script>Bell Mace', mods: { dmgPct: NaN, '<b>': 4 }, power: Infinity, rarity: 77 }, helm: { name: 'Bell Mace' }, ring2: 9 }, stash: 'no', guild: 'toString', bounty: { enemy: 'nobody' }, folk: { orr: '<i>' }, grudge: { kind: 'valueOf' } })!
+  assert.ok(!/[<>"]/.test(evil.name + evil.gear.weapon!.name)); assert.equal(evil.level, 999); assert.equal(evil.gold, 0); assert.equal(evil.nodes.length, 1); assert.equal(evil.gear.weapon!.rarity, 4); assert.deepEqual(evil.gear.weapon!.mods, {}); assert.equal(evil.gear.helm, undefined); assert.equal(evil.guild, null); assert.equal(evil.bounty, null); assert.deepEqual(evil.folk, {}); assert.equal(evil.grudge, null); assert.ok(Number.isFinite(derive(evil).maxHp))
+  assert.equal(cleanCarried({ depth: 40, pack: [{ name: 'Bell Mace' }, 'x'], purse: 9 }, 16, 20)!.depth, 16); assert.equal(cleanCarried({ depth: 0, pack: [], purse: 9 }, 16, 20), null)
 })

@@ -1,13 +1,15 @@
 import '@fontsource/jersey-10/400.css'
 import { fill } from './screen.ts'
-import { record, title } from './menu.ts'
+import { incoming, record, title } from './menu.ts'
+import { all, hold, put, unpack } from './store.ts'
+import type { Run } from './store.ts'
 import { drop, lift, step as loading } from './curtain.ts'
 import { keepPrefs, prefs } from './prefs.ts'
 import '@fontsource/alegreya-sans/400.css'
 import '@fontsource/alegreya-sans/700.css'
 import './style.css'
-import { retrain, CLASSES, DEBTORS, ENEMIES, GAME_TITLE, reachable, upgrade, makePlayer, makeWorld, newProfile, noInput, NPCS, refresh, revive, spawn, step } from '@underlight/shared'
-import type { ClassId, DebtorId, Drop, Enemy, Input, Item, Player, Profile, World } from '@underlight/shared'
+import { retrain, CLASSES, DEBTORS, ENEMIES, GAME_TITLE, reachable, makePlayer, makeWorld, newProfile, noInput, NPCS, refresh, revive, spawn, step } from '@underlight/shared'
+import type { ClassId, Enemy, Input, Player, Profile, World } from '@underlight/shared'
 import { heroSprite, Renderer } from './render.ts'
 import { lookOf, starterLook } from './figures.ts'
 import { portrait } from './portrait.ts'
@@ -18,23 +20,16 @@ import { applyVolume, playing, score, sound, volume } from './sound.ts'
 import { areaOf } from './dungeon.ts'
 
 document.title = GAME_TITLE
-const KEY = 'underlight.save.v1', ME = 'local'
-const load = (): Profile | null => { try { const p = JSON.parse(localStorage.getItem(KEY) ?? 'null'); return p?.v === 1 ? upgrade(p) : null } catch { return null } }
-/** An unfinished trip. Kept so a reload or closed tab costs nothing: the same floor, with the same things dead and dropped. */
-interface Run { depth: number; seed?: number; pack: Item[]; purse: number; hp: number; town?: boolean; x?: number; y?: number; enemies?: Enemy[]; drops?: Drop[]; debtor?: DebtorId | null; nextId?: number; born?: number; burden?: boolean; spared?: boolean }
-const RUN = 'underlight.run.v1'
-const loadRun = (): Run | null => { try { const r = JSON.parse(localStorage.getItem(RUN) ?? 'null'); return r && Array.isArray(r.pack) && (r.depth > 0 || r.pack.length) ? r : null } catch { return null } }
+const ME = 'local'
 let live = false, seed = 1
 /** The floor left behind an open gate, and where you were standing. */
 let gate: { world: World; seed: number; x: number; y: number; burden: boolean; spared: boolean } | null = null
+let warned = false
 const save = () => {
   if (!live) return
-  try {
-    record(me.p); localStorage.setItem(KEY, JSON.stringify(me.p))
-    const at = world.depth ? { world, seed, x: me.x, y: me.y, burden: me.burden, spared: me.spared } : gate
-    if (at && !me.dead) localStorage.setItem(RUN, JSON.stringify({ depth: at.world.depth, seed: at.seed, pack: me.pack, purse: me.purse, hp: me.hp / me.s.maxHp, town: !world.depth, x: at.x, y: at.y, burden: at.burden, spared: at.spared, enemies: at.world.enemies, drops: at.world.drops, debtor: at.world.debtor, nextId: at.world.nextId, born: at.world.born } satisfies Run))
-    else if (me.pack.length && !me.dead) localStorage.setItem(RUN, JSON.stringify({ depth: 0, pack: me.pack, purse: 0, hp: 1 } satisfies Run)); else localStorage.removeItem(RUN)
-  } catch { /* storage unavailable: play on without saving */ }
+  const at = world.depth ? { world, seed, x: me.x, y: me.y, burden: me.burden, spared: me.spared } : gate
+  const run: Run | null = me.dead ? null : at ? { depth: at.world.depth, seed: at.seed, pack: me.pack, purse: me.purse, hp: me.hp / me.s.maxHp, town: !world.depth, x: at.x, y: at.y, burden: at.burden, spared: at.spared, enemies: at.world.enemies, drops: at.world.drops, debtor: at.world.debtor, nextId: at.world.nextId, born: at.world.born } : me.pack.length ? { depth: 0, pack: me.pack, purse: 0, hp: 1 } : null
+  if (put(me.p, run)) record(me.p); else if (!warned) { warned = true; ui.say('This browser is not letting the game save.', 'bad') }
 }
 
 const cv = document.getElementById('game') as HTMLCanvasElement
@@ -69,7 +64,15 @@ const touch = new Touch(cv, () => CLASSES[me.p.cls].skills, (x, y) => { if (ui.p
 ui.touch = view.touch = touch.on; view.size()
 ui.world = world; ui.me = me
 /** The front of the game, before a character is chosen and after leaving one. */
-const front = () => { const saved = load(), run = saved && loadRun(), wide = () => { if (touch.on) void fill() }; title(ui, { saved, floor: run && !run.town ? run.depth : 0, begin: (c, n) => { wide(); begin(newProfile(c, n)) }, resume: () => { wide(); begin(saved!, run) } }) }
+const front = () => { const wide = () => { if (touch.on) void fill(); hold() }; title(ui, { begin: (c, n) => { wide(); begin(newProfile(c, n)) }, resume: s => { wide(); begin(s.p, s.run) } }) }
+/** A character arriving in the link. It is only offered, never added without a yes. */
+const arrive = async () => {
+  if (!location.hash.startsWith('#c=')) return
+  const code = decodeURIComponent(location.hash.slice(3)); history.replaceState(null, '', location.pathname + location.search)
+  if (live) { ui.say('Leave to the main menu first, then open that link again.', 'bad'); return }
+  incoming(ui, await unpack(code))
+}
+addEventListener('hashchange', () => void arrive())
 ui.leave = () => { save(); live = false; gate = null; me = makePlayer(ME, newProfile('bulwark', '')); enter(makeWorld(0, 1, [me])); front() }
 document.getElementById('ui')!.addEventListener('click', e => { if ((e.target as HTMLElement).closest('.fill')) void fill() })
 
@@ -186,9 +189,9 @@ function frame(now: number) {
 async function boot() {
   const breathe = () => new Promise<void>(r => { const t = setTimeout(r, 120); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); r() })) })
   const jobs: [string, () => unknown][] = [['Finding the letters', () => Promise.race([Promise.all(['20px "Jersey 10"', '16px "Alegreya Sans"', '700 16px "Alegreya Sans"'].map(f => document.fonts.load(f))), new Promise(r => setTimeout(r, 3000))])], ['Lighting the city', () => view.draw(world, ME, 0, null)],
-    ...(Object.keys(CLASSES) as ClassId[]).map((c): [string, () => unknown] => ['Waking the ' + CLASSES[c].name, () => heroSprite(c)]), ['Opening the shaft', () => { const p = load(); for (let f = 0; f < 4; f++) portrait(p ? lookOf(p) : starterLook('bulwark'), f) }]]
+    ...(Object.keys(CLASSES) as ClassId[]).map((c): [string, () => unknown] => ['Waking the ' + CLASSES[c].name, () => heroSprite(c)]), ['Opening the shaft', () => { const p = all()[0]?.p; for (let f = 0; f < 4; f++) portrait(p ? lookOf(p) : starterLook('bulwark'), f) }]]
   for (const [i, [what, job]] of jobs.entries()) { loading(i / jobs.length, what); await breathe(); try { await job() } catch (e) { console.warn(what, e) } }
-  loading(1, 'Ready'); front(); last = performance.now(); requestAnimationFrame(frame); await breathe(); lift()
+  loading(1, 'Ready'); front(); await arrive(); last = performance.now(); requestAnimationFrame(frame); await breathe(); lift()
 }
 void boot()
 if (import.meta.env.DEV) Object.assign(window, { dev: { get world() { return world }, get me() { return me }, go, back, home, save, get gate() { return gate }, spawn: (k: Parameters<typeof spawn>[1], over = false) => spawn(world, k, me.x + 3, me.y, 1, over), ui, view, get music() { return playing() } } })

@@ -3,12 +3,14 @@ import { CLASSES, ENEMIES, GAME_TITLE, GUILDS, guildRank, xpFor } from '@underli
 import type { ClassId, GuildId, Profile } from '@underlight/shared'
 import { esc } from './ui.ts'
 import type { UI } from './ui.ts'
-import { heroSprite } from './render.ts'
+import { heroSprite, lookSprite } from './render.ts'
 import { lookOf, starterLook } from './figures.ts'
 import { PORTRAIT, portrait } from './portrait.ts'
 import { applyVolume, volume } from './sound.ts'
 import { canFill, fill, HOME_STEPS } from './screen.ts'
 import { keepPrefs, prefs } from './prefs.ts'
+import { all, linkFor, pack, put, remove, SLOTS_MAX, unpack } from './store.ts'
+import type { Saved } from './store.ts'
 
 // ---- records: every character played on this device
 interface Mark { born: number; name: string; cls: ClassId; level: number; deepest: number; slain: number }
@@ -40,36 +42,77 @@ export function bindSettings(ui: UI, again: () => void): void {
 }
 
 // ---- the main menu
-export interface Start { saved: Profile | null; floor: number; begin: (cls: ClassId, name: string) => void; resume: () => void }
-type Page = 'main' | 'new' | 'guilds' | 'board' | 'friends' | 'shop' | 'settings' | 'help'
-const NAV: [Page, string][] = [['new', 'New character'], ['guilds', 'Guilds'], ['board', 'Leaderboard'], ['friends', 'Friends'], ['shop', 'Shop'], ['settings', 'Settings'], ['help', 'How to play']]
+export interface Start { begin: (cls: ClassId, name: string) => void; resume: (s: Saved) => void }
+type Page = 'main' | 'chars' | 'move' | 'new' | 'guilds' | 'board' | 'friends' | 'shop' | 'settings' | 'help'
+const NAV: [Page, string][] = [['new', 'Begin'], ['chars', 'Characters'], ['guilds', 'Guilds'], ['board', 'Leaderboard'], ['friends', 'Friends'], ['shop', 'Shop'], ['settings', 'Settings'], ['help', 'How to play']]
 const LATER = new Set<Page>(['friends', 'shop'])
-let page: Page = 'main', cls: ClassId = 'bulwark', now: Start, figure = 0
+let page: Page = 'main', cls: ClassId = 'bulwark', now: Start, figure = 0, cast: Saved[] = [], moving: Saved | null = null, sure = 0, offer: Saved | null = null, note = ''
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 
-export function title(ui: UI, s: Start): void { now = s; page = 'main'; show(ui) }
+export function title(ui: UI, s: Start): void { now = s; page = 'main'; clear(); show(ui) }
 /** Esc on a page goes back to the front. */
-export function menuBack(ui: UI): void { if (page !== 'main') { page = 'main'; show(ui) } }
+export function menuBack(ui: UI): void { if (page !== 'main') { page = (page === 'move' || page === 'new') && cast.length ? 'chars' : 'main'; clear(); show(ui) } }
+const clear = () => { sure = 0; offer = null; note = '' }
+/** A character that came in a link or a code. Null means it could not be read. */
+export function incoming(ui: UI, s: Saved | null): void { page = 'chars'; clear(); offer = s; if (!s) note = 'That code is damaged or incomplete. Copy the whole thing and try again.'; show(ui) }
 
 function pageHTML(ui: UI): string {
-  const p = now.saved, c = CLASSES[cls]
+  const p = cast[0]?.p, c = CLASSES[cls]
+  if (page === 'chars') return charsHTML()
+  if (page === 'move') return `<h2>Move ${esc(moving!.p.name)}</h2><p>Open the link on your other device and ${esc(moving!.p.name)} will be waiting there, with all their gear, gold and web. This device keeps its own copy, and from then on the two are separate.</p><div class="acts"><button class="main" data-share="link">Copy link</button><button data-share="code">Copy code</button>${'share' in navigator && ui.touch ? '<button data-share="send">Send link</button>' : ''}</div><textarea readonly rows="4" aria-label="Character code">Packing</textarea><p class="said" role="status">${note}</p><p class="note"><b>Playing from an iPhone Home Screen icon?</b> A link opens in Safari instead. Copy the code, open the game from its icon, go to Characters and paste it there.</p><p class="note">Anyone with the link or code can load a copy of this character. A floor in progress starts afresh on the other side.</p>`
   if (page === 'new') return `<h2>Choose who you are</h2><div class="classes" role="radiogroup" aria-label="Class">${(Object.keys(CLASSES) as ClassId[]).map(k => `<button role="radio" aria-checked="${k === cls}" class="cls" data-c="${k}" style="--c:${CLASSES[k].colour}"><canvas width="48" height="54"></canvas><b>${CLASSES[k].name}</b><small>${CLASSES[k].tag}</small></button>`).join('')}</div>
     <div class="about" style="--c:${c.colour}"><p>${c.blurb}</p><p class="passive">${c.passive}</p><p class="note">Uses ${ui.list([...c.trained.weapon, ...c.trained.off])}. Trained in ${ui.list(c.trained.armour)}.</p><ul>${c.skills.map((k, i) => `<li><kbd>${['LMB', 'Q', 'E', 'R'][i]}</kbd><b>${k.name}</b> ${k.text}</li>`).join('')}</ul></div>
-    <div class="row">${p ? `<p class="warn">This replaces ${esc(p.name)}, your level ${p.level} ${CLASSES[p.cls].name}.</p>` : ''}<input maxlength="16" placeholder="Name" aria-label="Character name"><button class="main begin">Begin as ${c.name}</button></div>`
+    <div class="row"><input maxlength="16" placeholder="Name" aria-label="Character name"><button class="main begin">Begin as ${c.name}</button></div>`
   if (page === 'guilds') return `<h2>Guilds</h2><p class="note">${p?.guild ? `You belong to ${GUILDS[p.guild].name}.` : 'Join one by speaking to Odile Marrow in the city.'} Guild halls you can share with other players will come with online play.</p><div class="halls">${(Object.keys(GUILDS) as GuildId[]).map(k => { const g = GUILDS[k], mine = p?.guild === k; return `<div class="hall ${mine ? 'mine' : ''}" style="--c:${g.colour}"><h3>${g.name}</h3><i>${g.motto}</i><p>${g.about}</p><p class="perk">${g.perk}</p>${mine ? `<b>Rank ${guildRank(p)}, ${p.standing} standing</b>` : ''}</div>` }).join('')}</div>`
   if (page === 'board') { const r = records(); return `<h2>Leaderboard</h2><p class="note">Every character played on this device, deepest first. Other players will appear here once the game is online.</p>${r.length ? `<table class="board"><tr><th></th><th>Name</th><th>Class</th><th>Floor</th><th>Level</th><th>Overdue slain</th></tr>${r.map((m, i) => `<tr class="${p && m.born === p.born ? 'mine' : ''}"><td>${i + 1}</td><td><b>${esc(m.name)}</b></td><td style="color:${CLASSES[m.cls].colour}">${CLASSES[m.cls].name}</td><td>${m.deepest || 'None yet'}</td><td>${m.level}</td><td>${m.slain}</td></tr>`).join('')}</table>` : '<p class="blank">Nobody has gone down yet.</p>'}` }
   if (page === 'friends') return '<h2>Friends</h2><p class="blank">Going down together needs online play, which is not built yet. When it is, you will add friends and join their floor from here.</p>'
   if (page === 'shop') return '<h2>Shop</h2><p class="blank">Nothing is for sale here yet. For weapons and armour, visit Orr in the city with the gold you bring home.</p>'
   return `<h2>Settings</h2>${settingsHTML(ui)}`
 }
+const where = (s: Saved) => s.run && !s.run.town && s.run.depth ? `Floor ${s.run.depth}, where you left off` : 'In Lanternreach'
+const ago = (t: number) => { const m = (Date.now() - t) / 6e4; return m < 2 ? 'just now' : m < 60 ? `${Math.floor(m)} minutes ago` : m < 1440 ? plural(Math.floor(m / 60), 'hour') + ' ago' : plural(Math.floor(m / 1440), 'day') + ' ago' }
+const line = (s: Saved) => `Level ${s.p.level} ${CLASSES[s.p.cls].name}, ${s.p.deepest ? `deepest floor ${s.p.deepest}` : 'not gone down yet'}`
+function charsHTML(): string {
+  const full = cast.length >= SLOTS_MAX, twin = offer && cast.find(s => s.p.born === offer!.p.born)
+  const card = (s: Saved, b: string) => `<div class="char" style="--c:${CLASSES[s.p.cls].colour}"><canvas width="48" height="54" data-who="${s.p.born}"></canvas><div><b>${esc(s.p.name)}</b><span>${line(s)}</span><small>${s === offer ? `${plural(Object.keys(s.p.gear).length, 'item')} worn, ${s.p.stash.length} in the vault, ${s.p.gold} gold` : `${where(s)}. Played ${ago(s.at)}`}</small></div><div class="acts">${b}</div></div>`
+  if (offer) return `<h2>Someone has arrived</h2>${card(offer, '')}${twin ? `<p>You already have this character here, at <b>level ${twin.p.level}</b>, deepest floor ${twin.p.deepest}, played ${ago(twin.at)}.</p>` : ''}${full ? `<p class="warn">All ${SLOTS_MAX} places are taken. ${twin ? 'You can still replace the one here.' : 'Delete a character first, then open the link again.'}</p>` : ''}<div class="acts">${twin ? '<button data-take="over">Replace the one here</button>' : ''}${full ? '' : `<button class="main" data-take="add">${twin ? 'Keep both' : 'Add to this device'}</button>`}<button data-take="no">No thanks</button></div>`
+  return `<h2>Characters <small>${cast.length} of ${SLOTS_MAX}</small></h2>${note ? `<p class="said" role="status">${note}</p>` : ''}<div class="chars">${cast.map(s => sure === s.p.born ? card(s, '<button data-gone>Delete for good</button><button class="main" data-stay>Keep</button>') : card(s, `<button class="main" data-play="${s.p.born}">Play</button><button data-move="${s.p.born}">Move</button><button data-del="${s.p.born}" aria-label="Delete ${esc(s.p.name)}">Delete</button>`)).join('')}</div>
+    <div class="acts"><button class="${cast.length ? '' : 'main'}" data-m="new" ${full ? 'disabled' : ''}>${full ? 'No room for another' : 'New character'}</button></div>
+    <h3>Bring one from another device</h3><p class="note">On the other device, open Characters and choose Move. Then open its link here, or paste its code.</p><form class="row bring"><input placeholder="Paste a code or link" aria-label="Character code or link" autocomplete="off" autocapitalize="off" spellcheck="false"><button>Bring in</button></form>`
+}
+function bindChars(ui: UI): void {
+  const find = (b: HTMLElement, k: string) => cast.find(s => String(s.p.born) === b.dataset[k])!
+  ui.box.querySelectorAll<HTMLCanvasElement>('[data-who]').forEach(c => { const s = offer ?? cast.find(q => String(q.p.born) === c.dataset.who)!; c.getContext('2d')!.drawImage(lookSprite(lookOf(s.p), 'i0', 1), -14, -12) })
+  ui.on('[data-play]', b => now.resume(find(b, 'play'))); ui.on('[data-del]', b => { sure = find(b, 'del').p.born!; show(ui) }); ui.on('[data-stay]', () => { sure = 0; show(ui) })
+  ui.on('[data-gone]', () => { const s = cast.find(q => q.p.born === sure); if (s) { remove(s.p); note = `${esc(s.p.name)} is gone.` } sure = 0; show(ui) })
+  ui.on('[data-move]', b => { moving = find(b, 'move'); note = ''; page = 'move'; show(ui) })
+  ui.on('[data-take]', b => {
+    const s = offer!, how = b.dataset.take; offer = null; note = ''
+    if (how === 'add' && cast.some(q => q.p.born === s.p.born)) s.p.born = Date.now()
+    if (how !== 'no') note = put(s.p, s.run) ? `${esc(s.p.name)} is here.` : 'This browser would not save them.'
+    show(ui)
+  })
+  const f = ui.box.querySelector<HTMLFormElement>('.bring'); if (f) f.onsubmit = e => { e.preventDefault(); const v = f.querySelector('input')!.value; if (v.trim()) void unpack(v).then(s => incoming(ui, s)) }
+}
+function bindMove(ui: UI): void {
+  const area = ui.box.querySelector('textarea')!, said = ui.box.querySelector('.said')!; let code = ''
+  void pack(moving!).then(c => { code = c; area.value = c }, () => { area.value = ''; said.textContent = 'This browser is too old to pack a character.' })
+  area.onfocus = () => area.select()
+  ui.on('[data-share]', b => {
+    if (!code) return
+    const k = b.dataset.share!, t = k === 'code' ? code : linkFor(code)
+    if (k === 'send') { void navigator.share({ title: GAME_TITLE, url: t }).catch(() => { /* closed without sending */ }); return }
+    navigator.clipboard.writeText(t).then(() => { said.textContent = k === 'code' ? 'Code copied.' : 'Link copied. Send it to yourself and open it there.' }, () => { area.value = t; area.focus(); area.select(); said.textContent = 'Copy the selected text.' })
+  })
+}
 function show(ui: UI): void {
-  const p = now.saved; ui.panel = 'title'; ui.box.hidden = false; ui.box.className = `panel p-title at-${page}`; ui.box.scrollTop = 0
+  cast = all(); const p = cast[0]?.p; ui.panel = 'title'; ui.box.hidden = false; ui.box.className = `panel p-title at-${page}`; ui.box.scrollTop = 0
   if (page === 'help') { ui.box.className = 'panel p-help'; ui.help(); return }
-  const nav = `<nav aria-label="Main menu">${p ? `<button class="go resume"><b>Continue</b><small>${now.floor ? `Floor ${now.floor}, where you left off` : 'Lanternreach'}</small></button>` : ''}${NAV.map(([k, n]) => `<button class="${k === page ? 'here' : ''} ${!p && k === 'new' ? 'go' : ''}" data-m="${k}"><b>${!p && k === 'new' ? 'Begin' : n}</b>${LATER.has(k) ? '<em>Later</em>' : ''}</button>`).join('')}</nav>`
+  const nav = `<nav aria-label="Main menu">${p ? `<button class="go resume"><b>Continue</b><small>${esc(p.name)}. ${where(cast[0]!)}</small></button>` : ''}${NAV.filter(([k]) => k !== 'new' || !p).map(([k, n]) => `<button class="${k === page || k === 'chars' && (page === 'move' || page === 'new' && p) ? 'here' : ''} ${!p && k === 'new' ? 'go' : ''}" data-m="${k}"><b>${n}</b>${LATER.has(k) ? '<em>Later</em>' : ''}</button>`).join('')}</nav>`
   const who = p ? lookOf(p) : starterLook(cls), main = page === 'main'
   ui.box.innerHTML = `<div class="front"><header><h1>${GAME_TITLE}</h1><p class="lede">The city is bright because something below it is owed. You are the one they send to pay.</p></header>${nav}</div>
     ${main ? `<div class="hero" style="--c:${CLASSES[who.cls].colour}"><canvas class="figure" width="${PORTRAIT.w}" height="${PORTRAIT.h}" role="img" aria-label="${CLASSES[who.cls].name}"></canvas><div class="plaque"><b>${p ? esc(p.name) : CLASSES[who.cls].name}</b><span>${p ? `Level ${p.level} ${CLASSES[p.cls].name}` : CLASSES[who.cls].tag}</span>${p ? `<small>${p.deepest ? `Deepest floor ${p.deepest}` : 'Has not gone down yet'}. ${plural(p.gold, 'gold').replace('golds', 'gold')}</small>` : ''}</div></div>${HOME_STEPS}` : `<div class="page"><button class="back">Back</button>${pageHTML(ui)}</div>`}`
-  ui.on('[data-m]', b => { page = b.dataset.m as Page; show(ui) }); ui.on('.back', () => menuBack(ui)); ui.on('.resume', () => now.resume())
+  ui.on('[data-m]', b => { page = b.dataset.m as Page; clear(); show(ui) }); ui.on('.back', () => menuBack(ui)); ui.on('.resume', () => now.resume(cast[0]!)); if (page === 'chars') bindChars(ui); if (page === 'move') bindMove(ui)
   if (page === 'settings') bindSettings(ui, () => show(ui))
   if (page === 'new') {
     ui.box.querySelectorAll<HTMLElement>('.cls').forEach(b => b.querySelector('canvas')!.getContext('2d')!.drawImage(heroSprite(b.dataset.c as ClassId), -14, -12))

@@ -59,3 +59,6 @@ Every push to `main` runs the tests, builds and publishes to GitHub Pages (`.git
 
 ## Front of the game
 `index.html` holds the loading screen, so it shows before the code arrives; `curtain.ts` drives it and brings it back between floors. `menu.ts` has the main menu, its pages, the pause menu and the shared settings. `prefs.ts` keeps device settings. The leaderboard lists characters played on this device (`underlight.records.v1`). Friends and Shop are honest empty pages until there is a server. `ui.solo` decides whether menus stop the world: turn it off for online play.
+
+## Characters and moving them
+`store.ts` keeps up to eight characters, one storage entry each. A character moves as a gzipped code, alone or after the `#` of a link. `shared/transfer.ts` rebuilds it field by field and trusts nothing in it. That guards the page, not fairness: people can still edit their own saves, so online play must keep characters on the server.
