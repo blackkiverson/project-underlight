@@ -5,6 +5,7 @@ import type { ClassId, Rarity } from '@underlight/shared'
 import { Clay, mat } from './clay.ts'
 import type { Mat } from './clay.ts'
 import type { Look } from './figures.ts'
+import { STAFF } from './cast.ts'
 import { hash, noise } from './scenery.ts'
 import type { Sprite } from './sprites.ts'
 
@@ -23,7 +24,7 @@ const both = (f: (s: 1 | -1) => void) => { f(-1); f(1) }
 const flame = (C: Clay, x: number, y: number, k = 1, f = 0) => { const s = [0, .8, .2, -.7][f]!; C.tube([[x, y, 2.6 * k], [x + s * .4 * k, y - 4 * k, 2.1 * k], [x + s * k, y - 9 * k, .4 * k]], FLAME); C.tube([[x, y, 1.2 * k], [x + s * .4 * k, y - 4 * k, .7 * k]], CORE) }
 
 // ---- weapons. Drawn along +x from the grip. [furthest back, furthest forward, half height]
-const SPAN: Record<string, [number, number, number]> = { 'Bell Mace': [-13, 62, 15], 'Long Edge': [-15, 80, 12], 'Splitting Axe': [-16, 60, 22], 'Weighted Purse': [-6, 48, 14], 'Lamp Rod': [-68, 62, 12], 'Crooked Staff': [-72, 62, 20], 'Letting Knife': [-14, 46, 9], 'Brass Censer': [-6, 52, 14], 'Knotted Wraps': [-24, 24, 24] }
+const SPAN: Record<string, [number, number, number]> = { 'Bell Mace': [-13, 62, 15], 'Long Edge': [-15, 80, 12], 'Splitting Axe': [-16, 60, 22], 'Weighted Purse': [-6, 48, 14], 'Lamp Rod': [-68, 62, 12], 'Crooked Staff': [-72, 62, 20], 'Letting Knife': [-14, 46, 9], 'Brass Censer': [-6, 52, 14], 'Knotted Wraps': [-24, 24, 24], Broadsword: [-18, 76, 15], 'Storm Staff': [-70, 70, 10], 'Frost Staff': [-70, 70, 10], 'Ember Staff': [-70, 70, 10] }
 function weapon(C: Clay, base: string, rar: Rarity, f = 0) {
   const trim = trimOf(rar), grip = (a: number, b: number) => { C.tube([[a, 0, 2], [b, 0, 2]], LEATHER); for (let x = a + 1.5; x < b; x += 3) C.tube([[x - .7, -1.9, .5], [x + .7, 1.9, .5]], HIDE) }
   const gem = (x: number, y: number, r: number) => { C.ell(x, y, r + 1.1, r + 1.1, trim); C.ell(x, y, r, r, mat(rar ? RARITY_COLOUR[rar] : '#6fb7b0', 1, undefined, rar > 2)) }
@@ -48,6 +49,12 @@ function weapon(C: Clay, base: string, rar: Rarity, f = 0) {
     case 'Crooked Staff':
       C.tube([[-71, 0, 1.6], [-40, 1, 2], [-10, -1, 2.1], [24, 1, 2.3], [42, -2, 2.4], [54, 1, 2.3], [59, 8, 2], [55, 15, 1.7], [47, 15, 1.2]], WOOD); for (const [x, y] of [[-30, 2.4], [16, -2.4], [35, 2]] as const) C.ell(x, y, 2, 1.4, WOOD, { dv: -.08 }); grip(-8, 8)
       C.tube([[30, 2, .8], [38, -3.5, .8], [46, 2, .8], [53, -2, .8]], mat('#5f8f4c')); for (const [x, y] of [[34, -4], [44, -4.6], [51, -3]] as const) C.ell(x, y, 2.6, 1.3, mat('#7fae5c'), {}, .8); C.tube([[47, 15, .5], [41, 15, .5]], BRASS); C.ell(37, 15, 5.2, 4.4, mat('#a5e88a', 0, undefined, true)); C.ell(37, 15, 2.6, 2, mat('#f2ffe0', 0, undefined, true)); C.poly([[42, 11.5], [43.4, 11.5], [43.4, 18.5], [42, 18.5]], trim); C.poly([[30.8, 12.5], [32, 12.5], [32, 17.5], [30.8, 17.5]], trim); break
+    case 'Broadsword':
+      grip(-12, 3); C.ell(-14.5, 0, 3.4, 3.4, trim); C.poly([[5, -7], [60, -5.6], [75, 0], [60, 5.6], [5, 7]], STEEL, { bevel: 4.6 }); C.poly([[8, -1.8], [46, -1.2], [46, 1.2], [8, 1.8]], DARK, { bevel: .5, flush: true, dv: -.06 }); C.tube([[8, 6, .6], [60, 4.8, .5]], EDGE, { flush: true, dv: .1 })
+      C.poly([[1, -14], [6, -13], [7, 0], [6, 13], [1, 14], [2.4, 0]], trim, { bevel: 1.6 }); gem(4.4, 0, 2.2); for (let x = 14; x < 40; x += 8) C.ell(x, 0, 1, 1, trim); break
+    case 'Storm Staff': case 'Frost Staff': case 'Ember Staff': {
+      const e = STAFF[base]!, lit = mat(e, 0, undefined, true); C.tube([[-58, 0, 2], [58, 0, 2]], WOOD); grip(-14, 14)
+      both(s => { for (const x of [22, 40]) C.tube([[s * x, 0, 2.8], [s * (x + 2), 0, 2.8]], trim); C.tube([[s * 26, -1.4, .7], [s * 30, 1.4, .7], [s * 34, -1.4, .7], [s * 38, 1.4, .7]], lit, { flush: true }); C.poly([[s * 52, -3.4], [s * 58, -6.6], [s * 60, 0], [s * 58, 6.6], [s * 52, 3.4]], trim, { bevel: 1.6 }); C.ell(s * 64, 0, 5.4, 5, lit); C.ell(s * 64, 0, 2.6, 2.4, CORE) }); break }
     case 'Letting Knife':
       grip(-9, 3); gem(-11, 0, 1.8); C.poly([[5, -3.4], [18, -4.6], [32, -4], [46, 3], [30, 2.6], [16, 2], [5, 3]], STEEL, { bevel: 2.6 }); C.tube([[8, 1.8, .6], [28, 1.6, .5], [43, 2, .4]], EDGE, { flush: true }); C.tube([[9, -1.6, .8], [30, -1.6, .6]], mat('#c42b48', .8), { flush: true }); C.tube([[30, 0, 1.4], [38, 1.6, .8]], mat('#d8304f', 1), { flush: true }); C.tube([[3, -6, 1.3], [5, 0, 1.6], [2, 6, 1.3]], trim); C.ell(46, 4, 1.2, 1.6, mat('#d8304f', 1)); break
     case 'Brass Censer':
@@ -245,7 +252,7 @@ function draw(C: Clay, l: Look, f: number) {
     if (armour === 'plate') pauldrons(C, W, trim); else if (armour === 'mail') spaulder(C, W, trim)
   })
   torso(() => {
-    if (g.weapon && g.weapon.base !== 'Knotted Wraps') { const a = ({ 'Bell Mace': -1.25, 'Long Edge': 1.12, 'Splitting Axe': -1.3, 'Weighted Purse': PI / 2 - .06 + sway * .03, 'Lamp Rod': -PI / 2, 'Crooked Staff': -PI / 2, 'Letting Knife': .95, 'Brass Censer': PI / 2 - .06 + sway * .04 } as Record<string, number>)[g.weapon.base]!; C.sub(hx, hy, 1, a, () => weapon(C, g.weapon!.base, g.weapon!.rarity, f)) }
+    if (g.weapon && g.weapon.base !== 'Knotted Wraps') { const a = ({ 'Bell Mace': -1.25, Broadsword: 1.12, 'Storm Staff': -PI / 2, 'Frost Staff': -PI / 2, 'Ember Staff': -PI / 2, 'Long Edge': 1.12, 'Splitting Axe': -1.3, 'Weighted Purse': PI / 2 - .06 + sway * .03, 'Lamp Rod': -PI / 2, 'Crooked Staff': -PI / 2, 'Letting Knife': .95, 'Brass Censer': PI / 2 - .06 + sway * .04 } as Record<string, number>)[g.weapon.base]!; C.sub(hx, hy, 1, a, () => weapon(C, g.weapon!.base, g.weapon!.rarity, f)) }
     arm(1); if (armour === 'plate') C.sub(0, 0, 1, 0, () => { C.ell(W, 6, 10, 9, STEEL); C.tube([[W - 9, 9, 1], [W, 14, 1.1], [W + 9, 9, 1]], trim); C.ell(W, 5, 2, 2, trim) }); else if (armour === 'mail') C.poly([[W - 8, 1], [W, -2], [W + 8, 5], [W + 7, 13], [W - 5, 11]], LEATHER, { bevel: 3, curve: .4, soft: true })
     if (!armour && cls === 'ravager') for (let i = -13; i <= 13; i++) C.tube([[i * 2.2, -1 + Math.abs(i) * .35, 4], [i * 2.45, 10 + Math.abs(i) * .5 + hash(i, 2, 3) * 5, 1.2]], fur(i % 3 ? '#8a6a4c' : '#6d5139'))
     if (g.charm) { C.tube([[-8, 0, .6], [1, 14, .6], [9, 0, .6]], LEATHER); C.sub(1, 18, .3, 0, () => charm(C, g.charm!.base, g.charm!.rarity, f)) }

@@ -1,4 +1,5 @@
 import { CLASSES, DEBTORS, SHIELD, stamMax, ENEMIES, NPCS, RARITY_COLOUR, rnd, solidAt, WICK } from '@underlight/shared'
+import { prefs } from './prefs.ts'
 import type { ClassId, DebtorId, Element, Enemy, GameEvent, GameMap, Prop, World } from '@underlight/shared'
 import { creature, DIRS, facing, FOLK, hero, person, towns } from './cast.ts'
 import { lookOf, starterLook } from './figures.ts'
@@ -111,7 +112,7 @@ export class Renderer {
   event(raw: GameEvent) {
     const e = this.turn ? turnEvent(raw, this.turn) : raw
     if (e.t === 'dmg') {
-      this.texts.push({ x: e.x, y: e.y - .6, s: String(e.n) + (e.crit ? '!' : ''), col: !e.mine ? '#ff6b6b' : e.mark === 'weak' ? '#ffd45e' : e.mark === 'resist' ? '#9a97ad' : '#ffffff', t: 0, big: e.crit || e.mark === 'weak' })
+      if (prefs.numbers) this.texts.push({ x: e.x, y: e.y - .6, s: String(e.n) + (e.crit ? '!' : ''), col: !e.mine ? '#ff6b6b' : e.mark === 'weak' ? '#ffd45e' : e.mark === 'resist' ? '#9a97ad' : '#ffffff', t: 0, big: e.crit || e.mark === 'weak' })
       if (!e.mine) this.shake = Math.min(5, 2 + e.n / 20); else if (e.crit) this.shake = Math.max(this.shake, 1.5)
       this.burst(e.x, e.y + .5, 4, e.mine ? '#fff2c9' : '#ff6b6b')
     } else if (e.t === 'boom') { this.fx.push({ kind: 'nova', style: e.style, x: e.x, y: e.y, ax: 0, ay: 0, r: e.r, arc: 0, col: EL_COLOUR[e.element], t: 0, life: e.style === 'spike' ? .6 : .35 } as Fx); this.burst(e.x, e.y, 8, EL_COLOUR[e.element], .5)
@@ -139,6 +140,7 @@ export class Renderer {
   at(x: number, y: number): [number, number] { return this.turn ? this.turn.to(x, y) : [x, y] }
   get turned() { return !!this.turn }
   draw(real: World, me: string, dt: number, near: string | null) {
+    if (!prefs.shake) this.shake = 0
     this.turn = this.angled && real.map.kind === 'dungeon' ? turnOf(real.map) : null
     const w = this.turn ? turnWorld(real, this.turn) : real
     const { c, lc } = this, m = w.map, pl = w.players[me]!, city = m.kind === 'city', B = bandOf(Math.max(1, w.depth)), time = w.time
@@ -409,6 +411,8 @@ export class Renderer {
         const a0 = Math.atan2(f.ay, f.ax), big = f.style!.startsWith('ravager'); for (let i = 0; i < 90; i++) { const u = i / 90, lag = q * 1.7 - u; if (lag < 0 || lag > .75) continue; const a = a0 + u * 6.9; for (const [d, col, n] of big ? [[.98, '#ffcf8a', 5], [.8, '#e2542f', 4], [.62, '#8d2a24', 3]] as const : [[.95, '#ffffff', 3], [.82, '#ffb0a0', 2]] as const) R(c, X + Math.cos(a) * f.r * T * d, Y + Math.sin(a) * f.r * T * d * .9, n * (1 - lag), n * (1 - lag), col) } c.globalAlpha = 1; glow.push([f.x, f.y, f.col, 80]); continue }
       if (f.style === 'bulwark0a' || f.style === 'bulwark0b') { // a slow, thick sweep with weight behind it
         const a = Math.atan2(f.ay, f.ax), way = f.style === 'bulwark0b' ? -1 : 1; for (let i = 0; i < 40; i++) { const u = i / 39, lag = q * 1.8 - u; if (lag < 0) break; const an = a + way * (u - .5) * f.arc, n = Math.max(1, 6 * (1 - lag) * Math.sin(u * 3.14) + 1); R(c, X + Math.cos(an) * f.r * T * .86 - n / 2, Y + Math.sin(an) * f.r * T * .86 - n / 2, n, n, '#cfe2ee'); R(c, X + Math.cos(an) * f.r * T * .66, Y + Math.sin(an) * f.r * T * .66, n * .6, n * .6, '#6fa8c9') } c.globalAlpha = 1; glow.push([f.x, f.y, f.col, 60]); continue }
+      if (blow && f.style!.startsWith('stillhand') && f.r > 2.6) { // a staff: a long sweep with its element trailing off the tip
+        const a = Math.atan2(f.ay, f.ax), way = blow === 'b' ? -1 : 1, thrust = blow === 'c'; for (let i = 0; i < 46; i++) { const u = i / 45, lag = q * 1.9 - u; if (lag < 0) break; const an = thrust ? a + Math.sin(i * 1.9) * .06 : a + way * (u - .5) * f.arc, d = f.r * T * (thrust ? .2 + u * .8 : .93), n = Math.max(1, (thrust ? 5 : 6) * (1 - lag * .8) * (thrust ? 1 : Math.sin(u * 3.14)) + 1), x = X + Math.cos(an) * d, y = Y + Math.sin(an) * d; R(c, x - n / 2, y - n / 2, n, n, i % 4 ? f.col : '#ffffff'); if (!thrust) R(c, X + Math.cos(an) * d * .72, Y + Math.sin(an) * d * .72, n * .5, n * .5, shade(f.col, -.25)); if (i % 5 === 0) R(c, x + Math.sin(i * 7 + q * 9) * 5, y - q * 9 + Math.cos(i * 3) * 4, 2, 2, '#ffffff') } c.globalAlpha = 1; glow.push([f.x + f.ax * f.r * .6, f.y + f.ay * f.r * .6, f.col, 80]); continue }
       if (f.style === 'duellist0c') { const L = f.r * T * Math.min(1, q * 4); for (let d = 6; d < L; d += 2) { const n = 4 * (1 - d / (f.r * T)) * (1 - q) + 1; R(c, X + f.ax * d - n / 2, Y + f.ay * d - n / 2, n, n, d > L - 8 ? '#ffffff' : '#ffc4b8') } c.globalAlpha = 1; glow.push([f.x, f.y, f.col, 70]); continue }
       if (f.style === 'spike') { // ice bursts up through the floor, then sinks
         c.globalAlpha = Math.min(1, (1 - q) * 2.4); for (const [dx, k] of [[-7, .7], [0, 1], [7, .62], [-3, .5], [4, .8]] as const) { const h = 25 * k * Math.min(1, q * 7) * (q > .7 ? 1 - (q - .7) * 2 : 1); for (let j = 0; j < h; j++) { const n = (1 - j / h) * 4.4 * k + .6; R(c, X + dx - n, Y + 8 - j, n, 1, '#e9fbff'); R(c, X + dx, Y + 8 - j, n, 1, '#62b4dc') } }

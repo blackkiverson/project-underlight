@@ -2,7 +2,7 @@
 // so the same file can run in the browser today and on a room server later.
 import { CLASSES, DEBTORS, DUNGEONS, dungeonOf, ENEMIES, GRUDGE_NAMES, MASTER, OVERDUE, ROSTER, SCALE, SHIELD, WICK } from './content.ts'
 import type { AttackKind, BuffId, DebtorId, Element, EnemyAttack, EnemyDef, EnemyId, Skill, SkyStyle, Slot } from './content.ts'
-import { derive, gainXp, rnd, between, int, pick, rollItem, STASH_MAX, xpFor } from './profile.ts'
+import { baseOf, derive, gainXp, rnd, between, int, pick, rollItem, STASH_MAX, xpFor } from './profile.ts'
 import type { Item, Profile, Rng, Stats } from './profile.ts'
 import { flow, makeCity, makeDungeon, solidAt } from './map.ts'
 import type { GameMap } from './map.ts'
@@ -212,8 +212,8 @@ function slay(w: World, killer: Player, e: Enemy): void {
   const rich = e.overdue || d.boss
   const gold = int(w.rng, 2, 5) * (1 + e.level * .4) * (rich ? 10 : 1) * (killer.p.guild === 'ledger' ? 1.2 : 1) * greed
   if (rich || rnd(w.rng) < (d.swarm ? .16 : .5)) drop(Math.round(gold), null)
-  if (rich) { drop(0, rollItem(w.rng, e.level, luck, 3)); drop(0, rollItem(w.rng, e.level, luck, 2)); drop(0, rollItem(w.rng, e.level, luck, 2)) }
-  else if (rnd(w.rng) < (d.swarm ? .022 : .12) * (1 + luck / 160) * (greed > 1 ? 1.5 : 1)) drop(0, rollItem(w.rng, e.level, luck))
+  if (rich) { drop(0, rollItem(w.rng, e.level, luck, 3, killer.p.cls)); drop(0, rollItem(w.rng, e.level, luck, 2, killer.p.cls)); drop(0, rollItem(w.rng, e.level, luck, 2, killer.p.cls)) }
+  else if (rnd(w.rng) < (d.swarm ? .022 : .12) * (1 + luck / 160) * (greed > 1 ? 1.5 : 1)) drop(0, rollItem(w.rng, e.level, luck, 0, killer.p.cls))
 }
 
 function hurt(w: World, pl: Player, raw: number, level: number, by: Enemy | null, name: string, overdue: boolean, from: [number, number] | null = by ? [by.x, by.y] : null): void {
@@ -324,9 +324,9 @@ export function settle(w: World, pl: Player, id: DebtorId, free: boolean): boole
     pl.p.standing += 15
   } else {
     const put = (gold: number, item: Item | null) => w.drops.push({ id: w.nextId++, x: w.map.cell[0] + .6, y: w.map.cell[1] + .8, gold, item, t: 0 })
-    if (id === 'maren') put(0, rollItem(w.rng, Math.max(1, w.depth * 2), 60, 3)); if (id === 'orr') put(300 + pl.p.level * 60, null); if (id === 'pell') pl.p.points += 3
+    if (id === 'maren') put(0, rollItem(w.rng, Math.max(1, w.depth * 2), 60, 3, pl.p.cls)); if (id === 'orr') put(300 + pl.p.level * 60, null); if (id === 'pell') pl.p.points += 3
     if (id === 'wenna') { gainXp(pl.p, xpFor(pl.p.level) - pl.p.xp); w.events.push({ t: 'level', who: pl.id }) }
-    if (id === 'ilse') for (let i = 0; i < 2; i++) put(0, rollItem(w.rng, Math.max(1, w.depth * 2), 60, 3))
+    if (id === 'ilse') for (let i = 0; i < 2; i++) put(0, rollItem(w.rng, Math.max(1, w.depth * 2), 60, 3, pl.p.cls))
     if (id === 'corin') pl.p.points += 5
   }
   refresh(pl); return true
@@ -396,7 +396,9 @@ const drop = (w: World, pl: Player, style: SkyStyle, x: number, y: number, r: nu
 const marks = (w: World, pl: Player, range: number, hits: Record<number, number> = {}) => w.enemies.filter(e => e.hp > 0 && Math.hypot(e.x - pl.x, e.y - pl.y) < range && sight(w.map, pl.x, pl.y, e.x, e.y)).sort((a, b) => (hits[a.id] ?? 0) - (hits[b.id] ?? 0) || Math.hypot(a.x - pl.x, a.y - pl.y) - Math.hypot(b.x - pl.x, b.y - pl.y))
 
 function cast(w: World, pl: Player, i: number): void {
-  const base = CLASSES[pl.p.cls].skills[i]!, s = pl.s, step = base.chain ? pl.combo % base.chain.length : 0, blow = base.chain?.[step], sk: Skill = blow ? { ...base, ...blow } : base, last = !!blow && step === base.chain!.length - 1
+  const base = CLASSES[pl.p.cls].skills[i]!, s = pl.s, step = base.chain ? pl.combo % base.chain.length : 0, blow = base.chain?.[step], last = !!blow && step === base.chain!.length - 1, sk: Skill = { ...base, ...blow }, held = baseOf(pl.p.gear.weapon)
+  if (!i && held?.reach && sk.kind === 'cone') { sk.range += held.reach; if (held.element) { sk.arc = (sk.arc ?? 1) * .75; if (last) sk.quake = 4.5 } }
+  if (held?.element && sk.element === 'phys') sk.element = held.element
   if (pl.cds[i]! > 0 || pl.dash > 0 || sk.kind === 'gather' || sk.kind === 'beam') return
   if (!canPay(pl, sk)) return
   if (sk.kind === 'blitz' && !marks(w, pl, sk.range).length) return

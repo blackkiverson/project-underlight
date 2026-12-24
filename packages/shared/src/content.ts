@@ -53,16 +53,18 @@ export interface Skill {
 export interface ClassDef {
   name: string; tag: string; blurb: string; passive: string; colour: string
   base: Mods; perLevel: Mods; skills: [Skill, Skill, Skill, Skill]; startNode: string; weapon: string
+  /** Weapons and off-hand items this class can use at all, and the armour it gets full value from. */ trained: { weapon: string[]; off: string[]; armour: Weight[] }
 }
 
 export const CLASSES: Record<ClassId, ClassDef> = {
   bulwark: {
     name: 'Bulwark', tag: 'Heavy knight', colour: '#6fa8c9', startNode: 'a0-0', weapon: 'Bell Mace',
+    trained: { weapon: ['Bell Mace', 'Broadsword'], off: ['Door Shield'], armour: ['plate', 'mail'] },
     blurb: 'Slow, loud and very hard to put down. Wins by letting enemies make the mistake.',
     passive: 'Dead Weight: 30% more armour and blocking costs 30% less stamina, but 8% slower.',
     base: { hp: 130, focus: 60, armour: 24, armourPct: 30, speed: -8, crit: 4 }, perLevel: { hp: 16, armour: 4, dmgPct: 2.2 },
     skills: [
-      { name: 'Bell Mace', kind: 'cone', element: 'phys', power: 1.05, cd: .52, cost: 0, range: 2, arc: 1.7, text: 'Across, back, then an overhead slam that stuns and cracks the ground ahead.', chain: [{ pose: 'a' }, { pose: 'f', power: 1.1, arc: 2.1, push: .4 }, { pose: 'o', power: 2.1, cd: .85, range: 2.3, arc: 1.3, stun: .6, push: .6, lunge: .55, quake: 2.4 }] },
+      { name: 'Heavy Hand', kind: 'cone', element: 'phys', power: 1.05, cd: .52, cost: 0, range: 2, arc: 1.7, text: 'Across, back, then an overhead slam that stuns and cracks the ground ahead.', chain: [{ pose: 'a' }, { pose: 'f', power: 1.1, arc: 2.1, push: .4 }, { pose: 'o', power: 2.1, cd: .85, range: 2.3, arc: 1.3, stun: .6, push: .6, lunge: .55, quake: 2.4 }] },
       { name: 'Rolling Slam', kind: 'dash', element: 'phys', power: .5, cd: 4.5, cost: 15, range: 4.2, radius: 2.1, slam: { power: 2, r: 2.1, stun: 1.1 }, text: 'Roll forward through anything in the way and come up swinging. The slam stuns everyone around you.' },
       { name: 'Fault Line', kind: 'wave', element: 'phys', power: 2.3, cd: 6, cost: 18, range: 7.5, radius: .9, stun: .7, push: .5, text: 'Strike the floor. A shockwave tears forward, throwing up everything in its path.' },
       { name: 'Skyfall', kind: 'sky', element: 'fire', power: 5, cd: 14, cost: 35, range: 7, radius: 3.2, stun: 1.2, push: 1, delay: .95, sky: 'comet', after: { style: 'crater', life: 3, power: .3, heal: 0 }, text: 'Call a comet down through the roof. It flattens where you aim and leaves the ground burning.' },
@@ -70,6 +72,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
   },
   duellist: {
     name: 'Duellist', tag: 'Swordsman', colour: '#e0635c', startNode: 'a2-0', weapon: 'Long Edge',
+    trained: { weapon: ['Long Edge', 'Broadsword', 'Letting Knife'], off: ['Parrying Dirk', 'Door Shield'], armour: ['mail', 'cloth'] },
     blurb: 'Precise and fragile. Lives in the half second after an enemy commits.',
     passive: 'First Blood: 12% critical chance and 6% faster.',
     base: { hp: 92, focus: 80, armour: 12, speed: 6, crit: 12, critMult: 20 }, perLevel: { hp: 11, armour: 2, crit: .3 },
@@ -82,6 +85,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
   },
   ravager: {
     name: 'Ravager', tag: 'Barbarian', colour: '#e8a13c', startNode: 'a4-0', weapon: 'Splitting Axe',
+    trained: { weapon: ['Splitting Axe', 'Bell Mace', 'Broadsword'], off: ['Parrying Dirk', 'Door Shield'], armour: ['plate', 'mail'] },
     blurb: 'Trades blood for damage and wins it back by staying in the fight.',
     passive: 'Red Appetite: heals for 3% of damage dealt.',
     base: { hp: 116, focus: 60, armour: 14, crit: 6, leech: 3, dmgPct: 8 }, perLevel: { hp: 12, dmgPct: 1 },
@@ -94,6 +98,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
   },
   coinwright: {
     name: 'Coinwright', tag: 'Luck class', colour: '#f2d25c', startNode: 'a6-0', weapon: 'Weighted Purse',
+    trained: { weapon: ['Weighted Purse', 'Letting Knife'], off: ['Tally Book', 'Parrying Dirk', 'Hand Lantern'], armour: ['mail', 'cloth'] },
     blurb: 'Weak on paper. Bends odds: better loot, stranger hits, and fatal blows that somehow miss.',
     passive: 'Kind Odds: +30 luck. Luck improves loot and criticals, and can turn a fatal hit into a near miss.',
     base: { hp: 86, focus: 90, armour: 8, crit: 7, luck: 30, speed: 3 }, perLevel: { hp: 8, luck: 2 },
@@ -106,6 +111,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
   },
   hedgewitch: {
     name: 'Hedgewitch', tag: 'Witch', colour: '#a98be0', startNode: 'a5-0', weapon: 'Crooked Staff',
+    trained: { weapon: ['Crooked Staff', 'Lamp Rod'], off: ['Tally Book', 'Hand Lantern'], armour: ['cloth'] },
     blurb: 'Never in a hurry. Lays curses, lets them ripen, then sets them all off together.',
     passive: 'Ill Wishes: hexed enemies take 25% more damage from everyone.',
     base: { hp: 88, focus: 95, armour: 8, crit: 5, elePct: 10 }, perLevel: { hp: 8, elePct: 1.5 },
@@ -118,6 +124,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
   },
   haemancer: {
     name: 'Haemancer', tag: 'Blood mage', colour: '#d8405e', startNode: 'a7-0', weapon: 'Letting Knife',
+    trained: { weapon: ['Letting Knife', 'Crooked Staff'], off: ['Tally Book', 'Parrying Dirk'], armour: ['cloth'] },
     blurb: 'Your life is the fuel. The closer to empty, the brighter it burns.',
     passive: 'Paid in Full: skills cost life, not focus. Up to 50% more damage as life falls. Half of your focus becomes life.',
     base: { hp: 100, armour: 8, crit: 6, leech: 4 }, perLevel: { hp: 11, leech: .05 },
@@ -130,6 +137,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
   },
   wickpriest: {
     name: 'Wickpriest', tag: 'Priest', colour: '#ffe9a8', startNode: 'a1-0', weapon: 'Brass Censer',
+    trained: { weapon: ['Brass Censer', 'Lamp Rod'], off: ['Hand Lantern', 'Tally Book', 'Door Shield'], armour: ['mail', 'cloth'] },
     blurb: 'Carries the light for other people. Steady alone, priceless in company.',
     passive: 'Kept Flame: healing beyond full life becomes a barrier, up to 25% of life.',
     base: { hp: 104, focus: 90, armour: 14, crit: 5, focusRegen: 1, regen: 1 }, perLevel: { hp: 10, focus: 2 },
@@ -142,6 +150,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
   },
   stillhand: {
     name: 'Stillhand', tag: 'Monk', colour: '#f0a35a', startNode: 'a3-0', weapon: 'Knotted Wraps',
+    trained: { weapon: ['Knotted Wraps', 'Storm Staff', 'Frost Staff', 'Ember Staff'], off: ['Hand Lantern', 'Parrying Dirk'], armour: ['mail', 'cloth'] },
     blurb: 'No blade, no hurry, no wasted movement. Wins by timing.',
     passive: 'Three Breaths: every third Open Palm that lands hits twice as hard and stuns.',
     base: { hp: 104, focus: 75, armour: 12, crit: 8, speed: 9, cdr: 5 }, perLevel: { hp: 10, speed: .3 },
@@ -282,7 +291,8 @@ export type Rarity = 0 | 1 | 2 | 3 | 4
 export const RARITY = ['Plain', 'Tempered', 'Storied', 'Relic', 'Unpaid'] as const
 export const RARITY_COLOUR = ['#c9c4b4', '#7ecb7a', '#6db4ea', '#e9b44c', '#e2607f'] as const
 
-export interface BaseItem { name: string; slot: Slot; weight?: 'plate' | 'mail' | 'cloth'; mods: Mods; power?: number }
+export type Weight = 'plate' | 'mail' | 'cloth'
+export interface BaseItem { name: string; slot: Slot; weight?: Weight; mods: Mods; power?: number; /** Extra tiles on the basic attack. */ reach?: number; /** Turns the wielder's physical skills into this. */ element?: Element; text?: string }
 export const BASES: BaseItem[] = [
   { name: 'Bell Mace', slot: 'weapon', power: 12.5, mods: { dmgPct: 6 } },
   { name: 'Long Edge', slot: 'weapon', power: 10.5, mods: { crit: 5 } },
@@ -293,6 +303,10 @@ export const BASES: BaseItem[] = [
   { name: 'Letting Knife', slot: 'weapon', power: 10.5, mods: { leech: 1.5 } },
   { name: 'Brass Censer', slot: 'weapon', power: 10.5, mods: { focusRegen: 1.5 } },
   { name: 'Knotted Wraps', slot: 'weapon', power: 10, mods: { cdr: 5 } },
+  { name: 'Broadsword', slot: 'weapon', power: 11.5, mods: { crit: 2, armour: 4 }, reach: .4, text: 'Reaches further than a mace.' },
+  { name: 'Storm Staff', slot: 'weapon', power: 9, mods: { crit: 3, elePct: 6 }, reach: 1.5, element: 'storm', text: 'Strikes from twice as far. Physical skills become storm, and every third blow sends lightning along the ground.' },
+  { name: 'Frost Staff', slot: 'weapon', power: 9, mods: { focus: 10, elePct: 6 }, reach: 1.5, element: 'frost', text: 'Strikes from twice as far. Physical skills become frost, and every third blow sends ice along the ground.' },
+  { name: 'Ember Staff', slot: 'weapon', power: 9, mods: { elePct: 12 }, reach: 1.5, element: 'fire', text: 'Strikes from twice as far. Physical skills become fire, and every third blow sends flame along the ground.' },
   { name: 'Slit Helm', slot: 'helm', weight: 'plate', mods: { armour: 12 } },
   { name: 'Ring Coif', slot: 'helm', weight: 'mail', mods: { armour: 7, focus: 8 } },
   { name: 'Wick Hood', slot: 'helm', weight: 'cloth', mods: { armour: 3, focus: 18 } },

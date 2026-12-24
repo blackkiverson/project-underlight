@@ -1,10 +1,16 @@
 import '@fontsource/jersey-10/400.css'
+import { fill } from './screen.ts'
+import { record, title } from './menu.ts'
+import { drop, lift, step as loading } from './curtain.ts'
+import { keepPrefs, prefs } from './prefs.ts'
 import '@fontsource/alegreya-sans/400.css'
 import '@fontsource/alegreya-sans/700.css'
 import './style.css'
-import { CLASSES, DEBTORS, ENEMIES, GAME_TITLE, reachable, upgrade, makePlayer, makeWorld, newProfile, noInput, NPCS, refresh, revive, spawn, step } from '@underlight/shared'
+import { retrain, CLASSES, DEBTORS, ENEMIES, GAME_TITLE, reachable, upgrade, makePlayer, makeWorld, newProfile, noInput, NPCS, refresh, revive, spawn, step } from '@underlight/shared'
 import type { ClassId, DebtorId, Drop, Enemy, Input, Item, Player, Profile, World } from '@underlight/shared'
-import { Renderer } from './render.ts'
+import { heroSprite, Renderer } from './render.ts'
+import { lookOf, starterLook } from './figures.ts'
+import { portrait } from './portrait.ts'
 import { UI } from './ui.ts'
 import { unspin } from './turn.ts'
 import { Touch } from './touch.ts'
@@ -24,7 +30,7 @@ let gate: { world: World; seed: number; x: number; y: number; burden: boolean; s
 const save = () => {
   if (!live) return
   try {
-    localStorage.setItem(KEY, JSON.stringify(me.p))
+    record(me.p); localStorage.setItem(KEY, JSON.stringify(me.p))
     const at = world.depth ? { world, seed, x: me.x, y: me.y, burden: me.burden, spared: me.spared } : gate
     if (at && !me.dead) localStorage.setItem(RUN, JSON.stringify({ depth: at.world.depth, seed: at.seed, pack: me.pack, purse: me.purse, hp: me.hp / me.s.maxHp, town: !world.depth, x: at.x, y: at.y, burden: at.burden, spared: at.spared, enemies: at.world.enemies, drops: at.world.drops, debtor: at.world.debtor, nextId: at.world.nextId, born: at.world.born } satisfies Run))
     else if (me.pack.length && !me.dead) localStorage.setItem(RUN, JSON.stringify({ depth: 0, pack: me.pack, purse: 0, hp: 1 } satisfies Run)); else localStorage.removeItem(RUN)
@@ -35,7 +41,9 @@ const cv = document.getElementById('game') as HTMLCanvasElement
 const view = new Renderer(cv), ui = new UI(save), GATE: [number, number] = [34.8, 29.6]
 const ANGLED = 'underlight.angled.v1'; try { view.angled = ui.angled = localStorage.getItem(ANGLED) !== '0' } catch { /* use the default */ }
 let me: Player = makePlayer(ME, newProfile('bulwark', '')), world: World = makeWorld(0, 1, [me])
-const enter = (w: World) => { world = w; ui.toast.replaceChildren(); ui.world = w; ui.me = me; if (!w.depth) ui.shelf = null; view.gate = !w.depth && gate ? GATE : null; ui.gate = gate?.world.depth ?? 0 }
+/** Floors already seen load at once. A new one takes a moment to draw, so the loading screen comes down first. */
+const shown = new WeakSet<object>(); let held = 0, since = 0
+const enter = (w: World) => { world = w; ui.toast.replaceChildren(); ui.world = w; ui.me = me; if (!w.depth) ui.shelf = null; view.gate = !w.depth && gate ? GATE : null; ui.gate = gate?.world.depth ?? 0; if (live && !shown.has(w.map)) { shown.add(w.map); drop(w.depth); held = 2; since = performance.now() } }
 /** A fresh floor, or the city. */
 const go = (depth: number) => {
   if (depth) gate = null
@@ -48,19 +56,22 @@ const home = () => { gate = null; revive(me); go(0); ui.open('none') }
 const back = () => { const g = gate; if (!g) return; gate = null; seed = g.seed; g.world.players = { [ME]: me }; me.x = g.x; me.y = g.y; me.tile = -1; me.field = null; me.recall = 0; me.burden = g.burden; me.spared = g.spared; refresh(me); me.hp = Math.min(me.hp, me.s.maxHp); g.world.events = []; enter(g.world); save() }
 const restore = (run: Run): World => { const w = makeWorld(run.depth, run.seed!, []); w.enemies = run.enemies!; w.drops = run.drops!; w.debtor = run.debtor ?? null; w.nextId = run.nextId!; w.born = run.born!; return w }
 const begin = (p: Profile, run: Run | null = null) => {
-  me = makePlayer(ME, p); live = true; gate = null
+  const made = retrain(p); me = makePlayer(ME, p); me.filter = prefs.names; live = true; gate = null
   if (run) { me.pack = run.pack; me.purse = run.purse; if (run.enemies && run.seed) gate = { world: restore(run), seed: run.seed, x: run.x!, y: run.y!, burden: !!run.burden, spared: !!run.spared } }
   if (gate && !run!.town) { back(); me.hp = Math.max(1, me.s.maxHp * run!.hp) } else if (run?.depth && !gate) { go(run.depth); me.hp = Math.max(1, me.s.maxHp * run.hp) } else go(0)
   ui.open('none'); if (run && world.depth) ui.say(`Back on floor ${world.depth}, with everything you were carrying.`, 'good'); if (!p.deepest) ui.open('help')
+  for (const [was, now] of made) ui.say(`Classes now have their own gear. Your ${was} became ${now}, just as strong.`, 'good')
 }
 ui.travel = go; ui.back = back
-const flip = () => { view.angled = ui.angled = !view.angled; try { localStorage.setItem(ANGLED, view.angled ? '1' : '0') } catch { /* not remembered */ } ui.say(view.angled ? 'Angled view' : 'Straight view') }
+const flip = (quiet = false) => { view.angled = ui.angled = !view.angled; try { localStorage.setItem(ANGLED, view.angled ? '1' : '0') } catch { /* not remembered */ } if (!quiet) ui.say(view.angled ? 'Angled view' : 'Straight view') }
 ui.flip = flip
 const touch = new Touch(cv, () => CLASSES[me.p.cls].skills, (x, y) => { if (ui.panel !== 'none') ui.close(); else take = view.labelAt(x, y, 9) || take }, on => { ui.touch = view.touch = on; view.size(); view.mouse = [-99, -99]; if (ui.panel === 'gear' || ui.panel === 'help') ui.open(ui.panel) })
 ui.touch = view.touch = touch.on; view.size()
 ui.world = world; ui.me = me
-const saved = load(), run = saved && loadRun()
-ui.title(saved, run && !run.town ? run.depth : 0, (c: ClassId, n) => begin(newProfile(c, n)), () => begin(saved!, run))
+/** The front of the game, before a character is chosen and after leaving one. */
+const front = () => { const saved = load(), run = saved && loadRun(), wide = () => { if (touch.on) void fill() }; title(ui, { saved, floor: run && !run.town ? run.depth : 0, begin: (c, n) => { wide(); begin(newProfile(c, n)) }, resume: () => { wide(); begin(saved!, run) } }) }
+ui.leave = () => { save(); live = false; gate = null; me = makePlayer(ME, newProfile('bulwark', '')); enter(makeWorld(0, 1, [me])); front() }
+document.getElementById('ui')!.addEventListener('click', e => { if ((e.target as HTMLElement).closest('.fill')) void fill() })
 
 const keys = new Set<string>(), once = new Set<string>()
 let mx = innerWidth / 2, my = innerHeight / 2, down = false, guard = false, take = 0
@@ -68,14 +79,14 @@ addEventListener('keydown', e => {
   const el = e.target as HTMLInputElement; if (el.tagName === 'INPUT' && el.type !== 'range') return
   if (['Space', 'Tab'].includes(e.code) && ui.panel === 'none') e.preventDefault()
   if (e.repeat) return
-  if (e.code === 'KeyM') { volume.mute = !volume.mute; applyVolume(); ui.say(volume.mute ? 'Sound off' : 'Sound on'); if (ui.panel === 'help') ui.help() }
+  if (e.code === 'KeyM') { volume.mute = !volume.mute; applyVolume(); ui.say(volume.mute ? 'Sound off' : 'Sound on'); if (ui.panel === 'help') ui.help(); if (ui.panel === 'settings') ui.open('settings') }
   keys.add(e.code); once.add(e.code)
+  if (e.code === 'Escape' && !held) { if (ui.panel === 'none') ui.open('pause'); else ui.close(); return }
   if (ui.panel === 'title' || ui.panel === 'dead') return
   const t = ({ KeyI: 'gear', KeyP: 'web', KeyH: 'help' } as const)[e.code as 'KeyI']
   if (t) ui.panel === t ? ui.close() : ui.open(t)
-  if (e.code === 'KeyL' && ui.panel === 'none') me.filter = (me.filter + 1) % 3
+  if (e.code === 'KeyL' && ui.panel === 'none') { me.filter = prefs.names = (me.filter + 1) % 3; keepPrefs() }
   if (e.code === 'KeyV' && ui.panel === 'none' && world.depth) flip()
-  if (e.code === 'Escape') ui.close()
 })
 addEventListener('keyup', e => keys.delete(e.code))
 addEventListener('blur', () => { keys.clear(); down = guard = false; touch.clear() })
@@ -90,7 +101,7 @@ addEventListener('click', e => { if (ghost) { ghost = false; e.preventDefault();
 cv.addEventListener('contextmenu', e => e.preventDefault())
 document.getElementById('ui')!.addEventListener('pointerdown', e => { const at = e.target as HTMLElement, o = at.closest<HTMLElement>('[data-o]')?.dataset.o as 'gear' | undefined; if (o) { ghost = e.pointerType === 'touch'; ui.panel === o ? ui.close() : ui.open(o) } else if (at.closest('.prompt')) { ghost = e.pointerType === 'touch'; once.add('KeyF') } })
 addEventListener('beforeunload', save); addEventListener('pagehide', save)
-document.addEventListener('visibilitychange', () => { if (document.hidden) { save(); touch.clear() } })
+document.addEventListener('visibilitychange', () => { if (document.hidden) { save(); touch.clear(); if (live && world.depth && ui.panel === 'none' && !me.dead) ui.open('pause') } })
 
 const nearNpc = () => world.map.props.find(p => p.kind === 'npc' && Math.hypot(p.x - me.x, p.y - me.y) < 1.9)
 const atExit = () => Math.hypot(world.map.exit[0] - me.x, world.map.exit[1] - me.y) < 1.8
@@ -140,9 +151,16 @@ let last = performance.now(), acc = 0
 const DT = 1 / 60
 function frame(now: number) {
   requestAnimationFrame(frame)
-  const dt = Math.min(.1, (now - last) / 1000); last = now; acc += dt
+  const dt = Math.min(.1, (now - last) / 1000); last = now
+  if (held > 1) { held--; return }
+  if (held) { // drawn behind the loading screen, and nothing moves until it lifts
+    view.draw(world, ME, 0, null); ui.frame(''); conduct(dt); acc = 0; once.clear()
+    if (performance.now() - since > 450) { held = 0; last = performance.now(); lift() }
+    return
+  }
+  acc += dt
   // Solo play pauses behind panels. A room server would not.
-  const paused = world.depth > 0 && ui.panel !== 'none' && ui.panel !== 'dead'
+  const paused = ui.solo && (world.depth > 0 && ui.panel !== 'none' && ui.panel !== 'dead' || ui.panel === 'pause' || ui.panel === 'settings')
   while (acc >= DT) { acc -= DT; if (!paused) { step(world, { [ME]: read() }, DT); once.clear() } }
   if (paused) once.clear()
   const events = world.events; world.events = []
@@ -164,5 +182,13 @@ function frame(now: number) {
   view.draw(world, ME, paused ? 0 : dt, n ? String(n.v) : null)
   ui.frame(prompt()); conduct(dt)
 }
-requestAnimationFrame(frame)
+/** The first load: real work, a piece at a time, so the bar can move between pieces. */
+async function boot() {
+  const breathe = () => new Promise<void>(r => { const t = setTimeout(r, 120); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); r() })) })
+  const jobs: [string, () => unknown][] = [['Finding the letters', () => Promise.race([Promise.all(['20px "Jersey 10"', '16px "Alegreya Sans"', '700 16px "Alegreya Sans"'].map(f => document.fonts.load(f))), new Promise(r => setTimeout(r, 3000))])], ['Lighting the city', () => view.draw(world, ME, 0, null)],
+    ...(Object.keys(CLASSES) as ClassId[]).map((c): [string, () => unknown] => ['Waking the ' + CLASSES[c].name, () => heroSprite(c)]), ['Opening the shaft', () => { const p = load(); for (let f = 0; f < 4; f++) portrait(p ? lookOf(p) : starterLook('bulwark'), f) }]]
+  for (const [i, [what, job]] of jobs.entries()) { loading(i / jobs.length, what); await breathe(); try { await job() } catch (e) { console.warn(what, e) } }
+  loading(1, 'Ready'); front(); last = performance.now(); requestAnimationFrame(frame); await breathe(); lift()
+}
+void boot()
 if (import.meta.env.DEV) Object.assign(window, { dev: { get world() { return world }, get me() { return me }, go, back, home, save, get gate() { return gate }, spawn: (k: Parameters<typeof spawn>[1], over = false) => spawn(world, k, me.x + 3, me.y, 1, over), ui, view, get music() { return playing() } } })

@@ -1,0 +1,92 @@
+// The main menu, its pages, the pause menu and the settings they share.
+import { CLASSES, ENEMIES, GAME_TITLE, GUILDS, guildRank, xpFor } from '@underlight/shared'
+import type { ClassId, GuildId, Profile } from '@underlight/shared'
+import { esc } from './ui.ts'
+import type { UI } from './ui.ts'
+import { heroSprite } from './render.ts'
+import { lookOf, starterLook } from './figures.ts'
+import { PORTRAIT, portrait } from './portrait.ts'
+import { applyVolume, volume } from './sound.ts'
+import { canFill, fill, HOME_STEPS } from './screen.ts'
+import { keepPrefs, prefs } from './prefs.ts'
+
+// ---- records: every character played on this device
+interface Mark { born: number; name: string; cls: ClassId; level: number; deepest: number; slain: number }
+const KEY = 'underlight.records.v1'
+const records = (): Mark[] => { try { const r = JSON.parse(localStorage.getItem(KEY) ?? '[]'); return Array.isArray(r) ? r.filter((m: Mark) => m && CLASSES[m.cls]) : [] } catch { return [] } }
+const better = (a: Mark, b: Mark) => b.deepest - a.deepest || b.level - a.level || b.slain - a.slain || a.born - b.born
+export function record(p: Profile): void {
+  p.born ??= Date.now()
+  try { localStorage.setItem(KEY, JSON.stringify([...records().filter(m => m.born !== p.born), { born: p.born, name: p.name, cls: p.cls, level: p.level, deepest: p.deepest, slain: p.overdueSlain }].sort(better).slice(0, 25))) } catch { /* not kept */ }
+}
+
+// ---- settings
+const NAMES = ['All', 'Tempered and up', 'Storied and up']
+export const settingsHTML = (ui: UI) => {
+  const tick = (k: string, name: string, about: string, on: boolean) => `<button class="set" role="switch" aria-checked="${on}" data-set="${k}"><span><b>${name}</b><small>${about}</small></span><i>${on ? 'On' : 'Off'}</i></button>`
+  const turn = (k: string, name: string, about: string, v: string) => `<button class="set" data-set="${k}"><span><b>${name}</b><small>${about}</small></span><i>${v}</i></button>`
+  return `<div class="sets"><section><h3>Sound</h3><label class="set"><span><b>Music</b></span><input type="range" min="0" max="1" step=".05" value="${volume.music}" data-lvl="music"></label><label class="set"><span><b>Effects</b></span><input type="range" min="0" max="1" step=".05" value="${volume.effects}" data-lvl="effects"></label>${tick('mute', 'Sound', ui.touch ? 'Everything at once' : 'Everything at once. M does the same', !volume.mute)}</section>
+    <section><h3>Picture</h3>${turn('view', 'Dungeon view', ui.touch ? 'How the walls stand' : 'How the walls stand. V does the same', ui.angled ? 'Angled' : 'Straight')}${tick('shake', 'Screen shake', 'Heavy hits rattle the camera', prefs.shake)}${canFill() ? turn('full', 'Full screen', 'Hide the browser', 'Enter') : ''}</section>
+    <section><h3>Fighting</h3>${tick('numbers', 'Damage numbers', 'Yellow is a weakness, grey is resisted', prefs.numbers)}${turn('names', 'Item names on the ground', 'Hide the common ones when it gets busy', NAMES[prefs.names]!)}</section></div>${HOME_STEPS}`
+}
+export function bindSettings(ui: UI, again: () => void): void {
+  ui.box.querySelectorAll<HTMLInputElement>('[data-lvl]').forEach(r => { r.oninput = () => { volume[r.dataset.lvl as 'music' | 'effects'] = +r.value; applyVolume() } })
+  ui.on('[data-set]', b => {
+    const k = b.dataset.set!, y = ui.box.scrollTop, redo = () => { again(); ui.box.scrollTop = y; ui.box.querySelector<HTMLElement>(`[data-set=${k}]`)?.focus({ preventScroll: true }) }
+    if (k === 'full') { void fill().then(redo); return }
+    if (k === 'mute') { volume.mute = !volume.mute; applyVolume() } else if (k === 'view') ui.flip(true); else if (k === 'names') ui.me.filter = prefs.names = (prefs.names + 1) % 3; else { const n = k as 'shake' | 'numbers'; prefs[n] = !prefs[n] }
+    keepPrefs(); redo()
+  })
+}
+
+// ---- the main menu
+export interface Start { saved: Profile | null; floor: number; begin: (cls: ClassId, name: string) => void; resume: () => void }
+type Page = 'main' | 'new' | 'guilds' | 'board' | 'friends' | 'shop' | 'settings' | 'help'
+const NAV: [Page, string][] = [['new', 'New character'], ['guilds', 'Guilds'], ['board', 'Leaderboard'], ['friends', 'Friends'], ['shop', 'Shop'], ['settings', 'Settings'], ['help', 'How to play']]
+const LATER = new Set<Page>(['friends', 'shop'])
+let page: Page = 'main', cls: ClassId = 'bulwark', now: Start, figure = 0
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
+
+export function title(ui: UI, s: Start): void { now = s; page = 'main'; show(ui) }
+/** Esc on a page goes back to the front. */
+export function menuBack(ui: UI): void { if (page !== 'main') { page = 'main'; show(ui) } }
+
+function pageHTML(ui: UI): string {
+  const p = now.saved, c = CLASSES[cls]
+  if (page === 'new') return `<h2>Choose who you are</h2><div class="classes" role="radiogroup" aria-label="Class">${(Object.keys(CLASSES) as ClassId[]).map(k => `<button role="radio" aria-checked="${k === cls}" class="cls" data-c="${k}" style="--c:${CLASSES[k].colour}"><canvas width="48" height="54"></canvas><b>${CLASSES[k].name}</b><small>${CLASSES[k].tag}</small></button>`).join('')}</div>
+    <div class="about" style="--c:${c.colour}"><p>${c.blurb}</p><p class="passive">${c.passive}</p><p class="note">Uses ${ui.list([...c.trained.weapon, ...c.trained.off])}. Trained in ${ui.list(c.trained.armour)}.</p><ul>${c.skills.map((k, i) => `<li><kbd>${['LMB', 'Q', 'E', 'R'][i]}</kbd><b>${k.name}</b> ${k.text}</li>`).join('')}</ul></div>
+    <div class="row">${p ? `<p class="warn">This replaces ${esc(p.name)}, your level ${p.level} ${CLASSES[p.cls].name}.</p>` : ''}<input maxlength="16" placeholder="Name" aria-label="Character name"><button class="main begin">Begin as ${c.name}</button></div>`
+  if (page === 'guilds') return `<h2>Guilds</h2><p class="note">${p?.guild ? `You belong to ${GUILDS[p.guild].name}.` : 'Join one by speaking to Odile Marrow in the city.'} Guild halls you can share with other players will come with online play.</p><div class="halls">${(Object.keys(GUILDS) as GuildId[]).map(k => { const g = GUILDS[k], mine = p?.guild === k; return `<div class="hall ${mine ? 'mine' : ''}" style="--c:${g.colour}"><h3>${g.name}</h3><i>${g.motto}</i><p>${g.about}</p><p class="perk">${g.perk}</p>${mine ? `<b>Rank ${guildRank(p)}, ${p.standing} standing</b>` : ''}</div>` }).join('')}</div>`
+  if (page === 'board') { const r = records(); return `<h2>Leaderboard</h2><p class="note">Every character played on this device, deepest first. Other players will appear here once the game is online.</p>${r.length ? `<table class="board"><tr><th></th><th>Name</th><th>Class</th><th>Floor</th><th>Level</th><th>Overdue slain</th></tr>${r.map((m, i) => `<tr class="${p && m.born === p.born ? 'mine' : ''}"><td>${i + 1}</td><td><b>${esc(m.name)}</b></td><td style="color:${CLASSES[m.cls].colour}">${CLASSES[m.cls].name}</td><td>${m.deepest || 'None yet'}</td><td>${m.level}</td><td>${m.slain}</td></tr>`).join('')}</table>` : '<p class="blank">Nobody has gone down yet.</p>'}` }
+  if (page === 'friends') return '<h2>Friends</h2><p class="blank">Going down together needs online play, which is not built yet. When it is, you will add friends and join their floor from here.</p>'
+  if (page === 'shop') return '<h2>Shop</h2><p class="blank">Nothing is for sale here yet. For weapons and armour, visit Orr in the city with the gold you bring home.</p>'
+  return `<h2>Settings</h2>${settingsHTML(ui)}`
+}
+function show(ui: UI): void {
+  const p = now.saved; ui.panel = 'title'; ui.box.hidden = false; ui.box.className = `panel p-title at-${page}`; ui.box.scrollTop = 0
+  if (page === 'help') { ui.box.className = 'panel p-help'; ui.help(); return }
+  const nav = `<nav aria-label="Main menu">${p ? `<button class="go resume"><b>Continue</b><small>${now.floor ? `Floor ${now.floor}, where you left off` : 'Lanternreach'}</small></button>` : ''}${NAV.map(([k, n]) => `<button class="${k === page ? 'here' : ''} ${!p && k === 'new' ? 'go' : ''}" data-m="${k}"><b>${!p && k === 'new' ? 'Begin' : n}</b>${LATER.has(k) ? '<em>Later</em>' : ''}</button>`).join('')}</nav>`
+  const who = p ? lookOf(p) : starterLook(cls), main = page === 'main'
+  ui.box.innerHTML = `<div class="front"><header><h1>${GAME_TITLE}</h1><p class="lede">The city is bright because something below it is owed. You are the one they send to pay.</p></header>${nav}</div>
+    ${main ? `<div class="hero" style="--c:${CLASSES[who.cls].colour}"><canvas class="figure" width="${PORTRAIT.w}" height="${PORTRAIT.h}" role="img" aria-label="${CLASSES[who.cls].name}"></canvas><div class="plaque"><b>${p ? esc(p.name) : CLASSES[who.cls].name}</b><span>${p ? `Level ${p.level} ${CLASSES[p.cls].name}` : CLASSES[who.cls].tag}</span>${p ? `<small>${p.deepest ? `Deepest floor ${p.deepest}` : 'Has not gone down yet'}. ${plural(p.gold, 'gold').replace('golds', 'gold')}</small>` : ''}</div></div>${HOME_STEPS}` : `<div class="page"><button class="back">Back</button>${pageHTML(ui)}</div>`}`
+  ui.on('[data-m]', b => { page = b.dataset.m as Page; show(ui) }); ui.on('.back', () => menuBack(ui)); ui.on('.resume', () => now.resume())
+  if (page === 'settings') bindSettings(ui, () => show(ui))
+  if (page === 'new') {
+    ui.box.querySelectorAll<HTMLElement>('.cls').forEach(b => b.querySelector('canvas')!.getContext('2d')!.drawImage(heroSprite(b.dataset.c as ClassId), -14, -12))
+    const field = ui.box.querySelector<HTMLInputElement>('.row input')!, go = () => now.begin(cls, field.value.trim() || 'Nobody')
+    ui.on('.cls', b => { const n = field.value, y = ui.box.querySelector('.page')!.scrollTop; cls = b.dataset.c as ClassId; show(ui); ui.box.querySelector<HTMLInputElement>('.row input')!.value = n; ui.box.querySelector('.page')!.scrollTop = y; ui.box.querySelector<HTMLElement>(`[data-c=${cls}]`)!.focus({ preventScroll: true }) })
+    ui.on('.begin', go); field.onkeydown = e => { if (e.key === 'Enter') go(); if (e.key === 'Escape') menuBack(ui) }
+  }
+  clearInterval(figure)
+  if (main) { const draw = () => { const c = ui.box.querySelector<HTMLCanvasElement>('.figure'); if (!c) { clearInterval(figure); return } const g = c.getContext('2d')!; g.clearRect(0, 0, c.width, c.height); g.drawImage(portrait(who, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.floor(performance.now() / 420) % 4), 0, 0) }; draw(); figure = window.setInterval(draw, 210) }
+}
+
+// ---- Esc
+export function pause(ui: UI, leave: () => void): void {
+  const me = ui.me, p = me.p, w = ui.world, b = p.bounty, deep = w.depth > 0
+  ui.box.innerHTML = `<h2>${ui.solo ? 'Paused' : 'Menu'}</h2><p class="where2">${deep ? `Floor ${w.depth}, ${w.enemies.length} left` : 'Lanternreach'}${ui.solo ? '' : '. The world does not wait: others are playing'}</p>
+    <div class="pm"><nav><button class="main" data-p="none">Resume</button><button data-p="gear">Gear</button><button data-p="web">The Web${p.points > 0 ? ` <em>${p.points}</em>` : ''}</button><button data-p="settings">Settings</button><button data-p="help">How to play</button><button data-leave>Save and leave</button></nav>
+    <div class="sum"><h3>${esc(p.name)}</h3><p>Level ${p.level} ${CLASSES[p.cls].name}</p><div class="xpb"><i style="width:${p.xp / xpFor(p.level) * 100}%"></i></div><dl><div><dt>Life</dt><dd>${Math.ceil(me.hp)} of ${me.s.maxHp}</dd></div><div><dt>Gold</dt><dd>${p.gold}</dd></div>${deep ? `<div><dt>Carrying</dt><dd>${me.purse} gold, ${plural(me.pack.length, 'item')}</dd></div>` : ''}<div><dt>Deepest floor</dt><dd>${p.deepest || 'None yet'}</dd></div><div><dt>Guild</dt><dd>${p.guild ? GUILDS[p.guild].name : 'None'}</dd></div>${b ? `<div><dt>Bounty</dt><dd>${ENEMIES[b.enemy].name} ${b.done}/${b.need}</dd></div>` : ''}</dl><p class="note">${deep ? 'Leaving keeps this floor exactly as it is.' : 'Your progress is saved.'}</p></div></div>`
+  ui.on('[data-p]', e => ui.open(e.dataset.p as 'none')); ui.on('[data-leave]', leave)
+}
+export function settings(ui: UI): void { ui.box.innerHTML = `<button class="x" aria-label="Back to the menu">Back</button><h2>Settings</h2>${settingsHTML(ui)}`; bindSettings(ui, () => settings(ui)); ui.on('.x', () => ui.close()) }

@@ -21,7 +21,7 @@ export function play(p: S.Profile, depth: number, seed: number, skill = .6) {
 /** Someone keeping pace: gear from the last couple of floors, points spent sensibly. */
 export function onCurve(cls: S.ClassId, depth: number, seed: number, level = Math.round(1 + (depth - 1) * 1.3)): S.Profile {
   const r = { s: seed * 77 + depth }, p = S.newProfile(cls, 'T'); p.level = level; p.points = level
-  if (depth > 1) for (const s of S.SLOTS) { let best: S.Item | null = null; for (let k = 0, got = 0; k < 900 && got < 2 + (s === 'weapon' ? 1 : 0); k++) { const it = S.rollItem(r, Math.max(1, 1 + (depth - 2) * 2), 10); if (it.slot !== (s as string).replace('2', '')) continue; got++; if (!best || it.power * 2 + it.rarity > best.power * 2 + best.rarity) best = it } if (best && S.rnd(r) < .3 + depth * .12) p.gear[s] = best }
+  if (depth > 1) for (const s of S.SLOTS) { let best: S.Item | null = null; for (let k = 0, got = 0; k < 900 && got < 2 + (s === 'weapon' ? 1 : 0); k++) { const it = S.rollItem(r, Math.max(1, 1 + (depth - 2) * 2), 10); if (it.slot !== (s as string).replace('2', '') || !S.canUse(cls, it)) continue; got++; if (!best || it.power * 2 + it.rarity > best.power * 2 + best.rarity) best = it } if (best && S.rnd(r) < .3 + depth * .12) p.gear[s] = best }
   const arm = +S.CLASSES[cls].startNode[1]!; while (p.points) { const c = S.TREE_NODES.filter(n => S.canAllocate(p, n.id) && n.kind !== 'keystone').sort((a, b) => (a.arm === arm ? 0 : 1) - (b.arm === arm ? 0 : 1) || S.rnd(r) - .5); if (!c.length) break; S.allocate(p, c[0]!.id) }
   return p
 }

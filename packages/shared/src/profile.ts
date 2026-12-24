@@ -1,6 +1,6 @@
 // The persistent character: levelling, gear, the web, guilds. Pure functions over plain data.
 import { AFFIXES, BASES, CLASSES, DROP_WEIGHT, ENEMIES, GUILDS, SLOT_AFFIXES, SLOTS } from './content.ts'
-import type { ClassId, DebtorId, EnemyId, Fate, GuildId, Mods, Rarity, Slot, StatKey } from './content.ts'
+import type { BaseItem, ClassId, DebtorId, EnemyId, Fate, GuildId, Mods, Rarity, Slot, StatKey } from './content.ts'
 import { TREE } from './tree.ts'
 import type { KeystoneId } from './tree.ts'
 
@@ -19,7 +19,7 @@ export const pick = <T,>(r: Rng, xs: readonly T[]): T => xs[Math.floor(rnd(r) * 
 export interface Item { id: string; name: string; slot: Slot; rarity: Rarity; ilvl: number; power: number; mods: Mods; forged: number }
 export interface Bounty { enemy: EnemyId; need: number; done: number; gold: number; xp: number }
 export interface Profile {
-  v: 1; name: string; cls: ClassId; level: number; xp: number; points: number; gold: number
+  v: 1; name: string; cls: ClassId; /** When they were made. Tells two characters with one name apart. */ born?: number; level: number; xp: number; points: number; gold: number
   nodes: string[]; gear: Partial<Record<Slot, Item>>; stash: Item[]
   guild: GuildId | null; standing: number; bounty: Bounty | null; deepest: number; overdueSlain: number; overdueLosses: number
   /** The floor the shaft takes you to. */ floor: number
@@ -34,6 +34,27 @@ export type Stats = Record<StatKey, number> & { maxHp: number; maxFocus: number;
 export const xpFor = (level: number) => Math.round(110 * Math.pow(level, 1.5))
 export const guildRank = (p: Profile) => Math.min(5, Math.floor(Math.sqrt(p.standing / 20)))
 export const STASH_MAX = 60
+
+export const baseOf = (it: Item | undefined): BaseItem | undefined => it && BASES.find(b => it.name.endsWith(b.name))
+/** Weapons and off-hand items belong to certain classes. Everything else fits anyone. */
+export function canUse(cls: ClassId, it: Item): boolean { const b = baseOf(it), t = CLASSES[cls].trained; return !b || (b.slot !== 'weapon' && b.slot !== 'off') || t[b.slot].includes(b.name) }
+export const usedBy = (it: Item): ClassId[] => (Object.keys(CLASSES) as ClassId[]).filter(c => canUse(c, it))
+/** Armour of a weight you never trained in still fits, but gives half its armour. */
+export function trainedIn(cls: ClassId, it: Item): boolean { const w = baseOf(it)?.weight; return !w || CLASSES[cls].trained.armour.includes(w) }
+/** The same item made over as another kind: rarity, level, reforging and rolled bonuses are kept. */
+export function recast(it: Item, name: string): Item {
+  const from = baseOf(it)!, to = BASES.find(b => b.name === name)!, k = (1 + it.ilvl * .06) * Math.pow(1.08, it.forged), mods: Mods = { ...it.mods }
+  for (const q in from.mods) { const v = from.mods[q as StatKey]!, left = +((mods[q as StatKey] ?? 0) - (v > 0 ? v * k : v)).toFixed(1); if (left > .3) mods[q as StatKey] = left; else delete mods[q as StatKey] }
+  for (const q in to.mods) { const v = to.mods[q as StatKey]!; mods[q as StatKey] = +((mods[q as StatKey] ?? 0) + (v > 0 ? v * k : v)).toFixed(1) }
+  return { ...it, name: it.name.slice(0, -from.name.length) + to.name, slot: to.slot, mods, power: from.power && to.power ? +(it.power * to.power / from.power).toFixed(1) : it.power }
+}
+/** For characters made before classes had training: anything worn that no longer fits becomes its nearest match, so nobody loses strength. */
+export function retrain(p: Profile): [string, string][] {
+  const out: [string, string][] = []
+  for (const s of ['weapon', 'off'] as const) { const it = p.gear[s]; if (!it || canUse(p.cls, it)) continue; const to = recast(it, CLASSES[p.cls].trained[s][0]!); out.push([it.name, to.name]); p.gear[s] = to }
+  if (p.grudge) p.grudge.gear = p.grudge.gear.map(it => canUse(p.cls, it) ? it : recast(it, CLASSES[p.cls].trained[it.slot as 'weapon' | 'off'][0]!))
+  return out
+}
 
 export function starterWeapon(cls: ClassId): Item {
   const b = BASES.find(x => x.name === CLASSES[cls].weapon)!
@@ -57,7 +78,7 @@ export function derive(p: Profile): Stats {
   const c = CLASSES[p.cls]
   add(c.base); add(c.perLevel, p.level - 1)
   for (const id of p.nodes) { const n = TREE[id]; if (n) { add(n.mods); if (n.key) s.keys.add(n.key) } }
-  for (const slot of SLOTS) { const it = p.gear[slot]; if (it) add(it.mods) }
+  for (const slot of SLOTS) { const it = p.gear[slot]; if (it) add(trainedIn(p.cls, it) || !it.mods.armour ? it.mods : { ...it.mods, armour: it.mods.armour / 2 }) }
   if (p.gear.weapon) s.power = p.gear.weapon.power
   if (p.guild) add(GUILDS[p.guild].mods, 1 + guildRank(p) * .2)
   if (p.folk?.maren === 'freed') s.hpPct += 8
@@ -109,7 +130,7 @@ export function slotFor(p: Profile, it: Item): Slot {
 /** Swap an item from a container (vault or dungeon pack) with whatever is worn. */
 export function equip(p: Profile, from: Item[], id: string): boolean {
   const i = from.findIndex(x => x.id === id)
-  if (i < 0) return false
+  if (i < 0 || !canUse(p.cls, from[i]!)) return false
   const it = from[i]!, to = slotFor(p, it), old = p.gear[to]
   if (old) from[i] = old; else from.splice(i, 1)
   p.gear[to] = it
@@ -144,10 +165,12 @@ export function rollRarity(r: Rng, luck: number, floor: Rarity = 0): Rarity {
   const roll: Rarity = x < .004 * l ? 4 : x < .03 * l ? 3 : x < .13 * l ? 2 : x < .42 * l ? 1 : 0
   return Math.max(roll, floor) as Rarity
 }
-export function rollItem(r: Rng, ilvl: number, luck: number, floor: Rarity = 0): Item {
+export function rollItem(r: Rng, ilvl: number, luck: number, floor: Rarity = 0, cls?: ClassId): Item {
   let roll = rnd(r) * DROP_WEIGHT.reduce((n, [, k]) => n + k, 0), slot: Slot = 'weapon'
   for (const [s, k] of DROP_WEIGHT) { slot = s; if ((roll -= k) < 0) break }
-  const b = pick(r, BASES.filter(x => x.slot === slot)), rarity = rollRarity(r, luck, floor)
+  // three in four weapons and off-hand items are ones the finder can use
+  const mine = cls && (slot === 'weapon' || slot === 'off') && rnd(r) < .75 ? CLASSES[cls].trained[slot] : null
+  const b = pick(r, BASES.filter(x => x.slot === slot && (!mine || mine.includes(x.name)))), rarity = rollRarity(r, luck, floor)
   const mods: Mods = {}
   for (const k in b.mods) { const v = b.mods[k as StatKey]!; mods[k as StatKey] = v > 0 ? +(v * (1 + ilvl * .06)).toFixed(1) : v }
   const pool = AFFIXES.filter(a => SLOT_AFFIXES[slot].includes(a[0]))
@@ -174,7 +197,7 @@ export function claimBounty(p: Profile): boolean {
 
 /** What Orr has on the shelf today. A clear, fair price: about four times what it would sell for. */
 export const shopPrice = (it: Item) => sellValue(it) * 4 + 20
-export function restock(p: Profile, r: Rng): Item[] { return Array.from({ length: 4 }, (_, i) => rollItem(r, Math.max(1, p.deepest * 2 - 2), 40, i === 0 ? 2 : 1)) }
+export function restock(p: Profile, r: Rng): Item[] { return Array.from({ length: 4 }, (_, i) => rollItem(r, Math.max(1, p.deepest * 2 - 2), 40, i === 0 ? 2 : 1, p.cls)) }
 export function buy(p: Profile, shelf: Item[], id: string): boolean {
   const i = shelf.findIndex(x => x.id === id), it = shelf[i]
   if (!it || p.gold < shopPrice(it) || p.stash.length >= STASH_MAX) return false

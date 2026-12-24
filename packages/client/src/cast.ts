@@ -14,6 +14,8 @@ export const facing = (x: number, y: number) => (Math.round(Math.atan2(y, x) / P
 
 // ---------------------------------------------------------------- weapons
 const add = (a: V3, b: V3, k = 1): V3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
+/** The light at the ends of a monk's staff. */
+export const STAFF: Record<string, string> = { 'Storm Staff': '#ecc92a', 'Frost Staff': '#3fa8f0', 'Ember Staff': '#ff5a1c' }
 function weapon(m: Model, base: string, rar: Rarity, h: V3, d: V3, t: number) {
   const at = (k: number, up = 0): V3 => { const p = add(h, d, k); return [p[0] - d[2] * up, p[1], p[2] + Math.hypot(d[0], d[1]) * up] }, trim = rar ? RARITY_COLOUR[rar] : '#caa25a', bar = (a: number, b: number, r0: number, r1: number, col: string, u0 = 0, u1 = 0) => m.limb(at(a, u0), at(b, u1), r0, r1, col)
   switch (base) {
@@ -23,6 +25,8 @@ function weapon(m: Model, base: string, rar: Rarity, h: V3, d: V3, t: number) {
     case 'Weighted Purse': bar(0, 9, .5, .5, BRASS); m.ball(...at(13), 4.6, 4.6, 4.8, LEATHER); m.ball(...at(9.5), 2, 2, 1.4, trim); m.orb(...at(13, 3.4), 1.1, '#ffe08a'); break
     case 'Lamp Rod': bar(-10, 14, .9, .9, WOOD); m.orb(...at(17), 2.7, '#ffd978'); bar(14, 14.8, 3.2, 3.2, BRASS); bar(20, 21.5, 2.8, 1.2, trim); break
     case 'Crooked Staff': bar(-12, 15, 1, 1, WOOD); bar(15, 20, 1, 1, WOOD, 0, 3); bar(20, 17, 1, .8, WOOD, 3, 7); m.orb(...at(13, 7), 2.4, '#a6f08c'); m.ball(...at(16, 7), 1.3, 1.3, 1.3, trim); break
+    case 'Broadsword': bar(-5, 1, 1.1, 1.1, LEATHER); m.slab(at(2), at(21), [-d[2], 0, Math.hypot(d[0], d[1]) || .01], 3.1, 2.2, .7, '#b4c4d0', .12); m.slab(at(1.5, -5), at(1.5, 5), d, 1.2, 1.2, 1.1, trim); m.ball(...at(-6), 1.6, 1.6, 1.6, trim); break
+    case 'Storm Staff': case 'Frost Staff': case 'Ember Staff': { const e = STAFF[base]!; bar(-17, 17, 1.5, 1.5, '#a8703e'); bar(-3, 3, 1.8, 1.8, LEATHER); for (const s of [-1, 1]) { bar(s * 12.5, s * 15, 2.3, 2.3, trim); m.orb(...at(s * 18), 3.3, e) } break }
     case 'Letting Knife': bar(-3, 1, .9, .9, '#4b3b60'); m.slab(at(2), at(12, 1.6), [-d[2], 0, Math.hypot(d[0], d[1]) || .01], 1.7, .5, .5, '#c3d2dc', .12); bar(1.4, 1.8, 1.8, 1.8, trim); m.orb(...at(9), .9, '#e0405e'); break
     case 'Brass Censer': bar(0, 9, .4, .4, BRASS); m.ball(...at(12.5), 3.9, 3.9, 3.7, BRASS); m.ball(...at(12.5), 4.2, 4.2, .8, trim); m.orb(...at(12.5, 2.8), 1.5, '#ffb84a'); break
     case 'Knotted Wraps': m.ball(...h, 3, 3, 3, '#e4d6b4'); m.ball(...h, 3.2, 3.2, .7, trim); break
@@ -82,7 +86,7 @@ const NAMES = ['#c2664e', '#5f7fa8', '#7f9a58', '#a8658f', '#c79a4c', '#5d9a94']
 export const towns = (n: number): Dress => { const sk = ['#e0b08c', '#a56d4d', '#80503a', '#c98f6d', '#f0c7a4'][n % 5]!, hr = ['#3b2a2a', '#8a4f2c', '#c9a25a', '#8d8794', '#57344a'][(n * 3) % 5]!; return TOWN(sk, NAMES[n % 6]!, NAMES[(n + 2) % 6]!, (m, z) => { skull(m, sk, z); hair(m, hr, z, n % 2 ? 9 : 0); eyes(m, z); if (n % 4 === 2) { m.lathe(0, 0, z + 3, z + 4, () => 9, '#d8c08a'); m.lathe(0, 0, z + 4, z + 7.6, t => 5.4 - t, '#d8c08a') } }, { robe: n % 3 === 0, size: n % 7 === 6 ? .68 : 1 }) }
 
 type Style = 'swing' | 'poke' | 'punch' | 'fling'
-const STYLE: Record<string, Style> = { 'Bell Mace': 'swing', 'Long Edge': 'swing', 'Splitting Axe': 'swing', 'Weighted Purse': 'fling', 'Lamp Rod': 'poke', 'Crooked Staff': 'poke', 'Letting Knife': 'fling', 'Brass Censer': 'fling', 'Knotted Wraps': 'punch' }
+const STYLE: Record<string, Style> = { 'Bell Mace': 'swing', 'Long Edge': 'swing', 'Splitting Axe': 'swing', 'Weighted Purse': 'fling', 'Lamp Rod': 'poke', 'Crooked Staff': 'poke', 'Letting Knife': 'fling', 'Brass Censer': 'fling', 'Knotted Wraps': 'punch', 'Broadsword': 'swing', 'Storm Staff': 'swing', 'Frost Staff': 'swing', 'Ember Staff': 'swing' }
 const n3 = (a: number, b: number, c: number): V3 => { const l = Math.hypot(a, b, c) || 1; return [a / l, b / l, c / l] }
 const HANG = new Set(['Weighted Purse', 'Brass Censer'])
 
@@ -111,10 +115,11 @@ export function person(D: Dress, gear: Look['gear'], pose: string, dir: number, 
   }
   if (pose[0] === 'c') { R = [4, 9, 32 + n * 2]; L = [4, -9, 34 - n * 2]; d = n3(.3, 0, 1) } else if (pose[0] === 'b') { R = [13, 4, 22 + n]; d = [.1, 0, -1]; L = [3, -9, 15] }
   if (gear.off?.base === 'Door Shield' && !hit) L = [L[0] + 3, -7 * B, 16]
+  const long = wp && STAFF[wp.base]; if (long && !hit) d = n3(.12, .3, 1); if (long && hit) L = add(R, d, -7)
   if (act === 'g') { R = [-2, 9 * B, 15]; L = [10, -2, 19] } else if (act === 'r') { R = [7, 5, 17]; L = [7, -5, 17]; d = n3(.2, .9, .3) }
   const sleeve = kind === 'plate' ? STEEL : kind === 'mail' ? '#8794a4' : cloth, hg = gear.hands && BASES.find(b => b.name === gear.hands!.base)?.weight, hc = hg === 'plate' ? STEEL : hg === 'mail' ? LEATHER : hg ? '#8a4a78' : D.skin
   for (const [H, s] of [[R, 1], [L, -1]] as const) { const sh: V3 = [0, s * 6.6 * B, 23.4], el: V3 = [(H[0] + sh[0]) / 2 - 1.5, (H[1] + sh[1]) / 2 + s * 1.8, (H[2] + sh[2]) / 2 - 1]; m.limb(sh, el, 2.9, 2.5, sleeve); m.limb(el, H, 2.4, 2, kind || D.robe ? sleeve : D.plate ? sleeve : D.skin); m.ball(...H, hg === 'plate' ? 3.2 : 2.6, hg === 'plate' ? 3.2 : 2.6, 2.6, hc); if (hg) m.lathe(H[0] * .85 + el[0] * .15, H[1] * .85 + el[1] * .15, H[2] + 1.4, H[2] + 2.6, () => 3, gear.hands!.rarity ? RARITY_COLOUR[gear.hands!.rarity] : '#e0b45a') }
-  if (wp) { weapon(m, wp.base, wp.rarity, R, d, t); if (wp.base === 'Knotted Wraps') weapon(m, wp.base, wp.rarity, L, d, t) }
+  if (wp) { weapon(m, wp.base, wp.rarity, long ? add(R, d, hit ? 9 : 5) : R, d, t); if (wp.base === 'Knotted Wraps') weapon(m, wp.base, wp.rarity, L, d, t) }
   if (gear.off) offhand(m, gear.off.base, gear.off.rarity, L)
   // head
   const helm = gear.helm, hw = helm && BASES.find(b => b.name === helm.base)?.weight, ht = helm?.rarity ? RARITY_COLOUR[helm.rarity] : '#e0b45a'
@@ -124,7 +129,7 @@ export function person(D: Dress, gear: Look['gear'], pose: string, dir: number, 
   else D.head(m, HZ, sw)
   return m.done()
 }
-export const hero = (l: Look, pose: string, dir: number) => person(DRESS[l.cls], l.gear, pose, dir)
+export const hero = (l: Look, pose: string, dir: number) => STAFF[l.gear.weapon?.base ?? ''] ? person(DRESS[l.cls], l.gear, pose, dir, 112, 100) : person(DRESS[l.cls], l.gear, pose, dir)
 
 // ---------------------------------------------------------------- creatures
 /** pose 0-5 moving, 6-9 idling, 10-11 winding up, 12 striking, 13 holding an attack */

@@ -6,5 +6,13 @@
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png">
 <title>Project Underlight</title>
 </head>
-<body><canvas id="game"></canvas><div id="ui"></div><script type="module" src="/src/main.ts"></script></body>
+<body><style>
+#boot{position:fixed;inset:0;z-index:20;display:grid;place-content:center;justify-items:center;text-align:center;gap:6px;padding:24px;background:radial-gradient(ellipse 60% 46% at 50% 42%,var(--g,#3a2a4e),#0b0a1a 75%);color:#ece5d6;font:18px "Alegreya Sans",sans-serif;transition:opacity .35s,visibility .35s}
+#boot.up{opacity:0;visibility:hidden;pointer-events:none}#boot.floor{transition:none}#boot.floor.up{transition:opacity .35s,visibility .35s}
+#boot.d0{--g:#1d4a55}#boot.d1{--g:#4a2a63}#boot.d2{--g:#6a2f16}#boot.d3{--g:#5b4038}#boot.dc{--g:#5a4622}
+#boot h1{font:400 clamp(40px,8vw,72px)/1 "Jersey 10",monospace;color:#f2c14e;margin:6px 0 0;text-shadow:0 4px 0 #0b0a1a}#boot .bsub{font-size:21px;color:#cfc6b4;min-height:1.3em}#boot .bwhat{color:#a79fbd;min-height:2.6em;max-width:44ch}
+#boot .bbar{width:min(380px,76vw);height:16px;padding:3px;margin:14px 0 8px;background:#0a0910;box-shadow:0 0 0 2px #7a5c2a,0 0 0 5px #17132a,0 0 0 7px #4a3a20}#boot .bfill{height:100%;background:linear-gradient(#ffe9a8,#c98f3d);transform:scaleX(0);transform-origin:0 0;transition:transform .2s}
+#boot svg{width:112px;height:152px;transform-origin:50% 0;animation:sway 3.6s ease-in-out infinite}#boot .fl{animation:fl .5s steps(2) infinite;transform-origin:50% 100%;transform-box:fill-box}#boot .hz{animation:hz 2.4s ease-in-out infinite}
+@keyframes sway{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(4deg)}}@keyframes fl{50%{transform:scaleY(.8)}}@keyframes hz{50%{opacity:.5}}@media(prefers-reduced-motion:reduce){#boot svg,#boot svg *{animation:none!important}}@media(max-height:480px){#boot svg{width:74px;height:100px}}
+</style><div id="boot" role="status"><svg viewBox="0 0 28 38" shape-rendering="crispEdges" aria-hidden="true"><path fill="#7a5c2a" d="M13 0h2v2h-2zM13 3h2v2h-2zM13 6h2v2h-2z"/><path class="hz" fill="#f2c14e" opacity=".16" d="M4 13h20v20H4zM1 17h26v12H1zM8 9h12v28H8z"/><path fill="#caa25a" d="M10 8h8v2h-8zM8 10h12v2H8zM6 12h16v2H6z"/><path fill="#0b0a1a" d="M7 14h14v16H7z"/><path fill="#5a3a1a" d="M8 14h12v16H8z"/><path class="fl" fill="#ff9b3d" d="M13 17h2v2h1v2h1v3h1v4h-1v1h-6v-1h-1v-4h1v-3h1v-2h1z"/><path fill="#ffe9a8" d="M13 22h2v2h1v4h-4v-4h1z"/><path fill="#caa25a" d="M7 14h1v16H7zM20 14h1v16h-1zM6 30h16v2H6zM8 32h12v2H8z"/><path fill="#7a5c2a" d="M6 13h16v1H6zM8 33h12v1H8z"/></svg><h1>Project Underlight</h1><p class="bsub" style="margin:0">&nbsp;</p><div class="bbar"><div class="bfill"></div></div><p class="bwhat" style="margin:0">Going down</p></div><canvas id="game"></canvas><div id="ui"></div><script type="module" src="/src/main.ts"></script></body>
 </html>

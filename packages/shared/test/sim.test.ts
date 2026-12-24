@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { allocate, BASES, bankHaul, dungeonOf, MASTER, ROSTER, CLASSES, derive, die, ENEMIES, equip, flow, makeCity, makePlayer, makeWorld, newProfile, NPCS, noInput, overdueChance, respec, rollItem, slotFor, SLOT_AFFIXES, spawn, step, TREE, TREE_NODES, unequip , DEBTORS, dropItem, gainXp, inHouse, reachable, settle, solidAt, upgrade, xpFor } from '../src/index.ts'
+import { canUse, retrain, allocate, BASES, bankHaul, dungeonOf, MASTER, ROSTER, CLASSES, derive, die, ENEMIES, equip, flow, makeCity, makePlayer, makeWorld, newProfile, NPCS, noInput, overdueChance, respec, rollItem, slotFor, SLOT_AFFIXES, spawn, step, TREE, TREE_NODES, unequip , DEBTORS, dropItem, gainXp, inHouse, reachable, settle, solidAt, upgrade, xpFor } from '../src/index.ts'
 import type { ClassId, Profile, World } from '../src/index.ts'
 
 const run = (w: World, secs: number, inp = noInput()) => { for (let t = 0; t < secs * 60; t++) step(w, { a: inp }, 1 / 60) }
@@ -280,4 +280,25 @@ test('Bulwark: the roll slams where it ends, the fault runs in a line, the comet
 })
 test('every ultimate hurts what it is aimed at and leaves the caster in the room', () => {
   for (const cls of Object.keys(CLASSES) as ClassId[]) { const { w, pl } = arena(cls); ring(w, pl.x, pl.y, 8); const e = post(w, pl.x + 2, pl.y), i = noInput(); e.hexes = [{ t: 99, dps: 0, next: 99, element: 'void', owner: 'a' } as never]; pl.focus = 999; i.ax = 2; i.use[3] = true; step(w, { a: i }, 1 / 60); i.use[3] = false; run(w, 4, i); assert.ok(e.hp < 1e6, cls); assert.ok(solidAt(w.map, pl.x, pl.y) !== 1, cls); assert.ok(!pl.air && !pl.blitz && !w.bursts.length, cls) }
+})
+
+test('weapons and off-hand items belong to classes; every class has a choice of weapon and a use for each hand', () => {
+  for (const [id, c] of Object.entries(CLASSES) as [ClassId, typeof CLASSES[ClassId]][]) { for (const k of ['weapon', 'off'] as const) for (const n of c.trained[k]) assert.equal(BASES.find(b => b.name === n)?.slot, k, n); assert.ok(c.trained.weapon.length > 1, id); assert.equal(c.trained.weapon[0], c.weapon); const p = newProfile(id, 'T'); for (const it of Object.values(p.gear)) assert.ok(canUse(id, it!)) }
+  for (const b of BASES) if (b.slot === 'weapon' || b.slot === 'off') assert.ok(Object.values(CLASSES).some(c => c.trained[b.slot as 'off'].includes(b.name)), b.name)
+  const p = newProfile('bulwark', 'T'), mk = (name: string, slot: 'weapon' | 'off') => ({ ...p.gear.weapon!, id: name, name: 'Honest ' + name, slot }), bag = [mk('Weighted Purse', 'weapon'), mk('Tally Book', 'off'), mk('Broadsword', 'weapon')], held = p.gear.weapon
+  assert.equal(equip(p, bag, 'Weighted Purse'), false); assert.equal(equip(p, bag, 'Tally Book'), false); assert.equal(p.gear.weapon, held); assert.equal(bag.length, 3); assert.ok(equip(p, bag, 'Broadsword'))
+})
+test('armour of the wrong weight fits but gives half its armour, and nothing else is lost', () => {
+  const suit = (cls: ClassId) => { const p = newProfile(cls, 'T'), a = derive(p); p.gear.body = { id: 'b', name: 'Honest Gate Plate', slot: 'body', rarity: 1, ilvl: 1, power: 0, mods: { armour: 20, hp: 30 }, forged: 0 }; const b = derive(p); return [(b.armour - a.armour) / (1 + a.armourPct / 100), b.hp - a.hp] }
+  assert.ok(Math.abs(suit('bulwark')[0]! - 20) < .01); assert.ok(Math.abs(suit('hedgewitch')[0]! - 10) < .01); assert.equal(suit('hedgewitch')[1], 30)
+})
+test('old characters keep their strength when their gear is made over', () => {
+  const r = { s: 11 }; let n = 0
+  for (let k = 0; k < 400; k++) { const p = newProfile('bulwark', 'T'), it = rollItem(r, 20, 90); if (it.slot !== 'weapon' && it.slot !== 'off' || canUse('bulwark', it)) continue; n++; p.gear[it.slot] = it; const old = JSON.stringify(it), out = retrain(p), now = p.gear[it.slot]!; assert.equal(out.length, 1); assert.equal(JSON.stringify(it), old); assert.ok(canUse('bulwark', now)); assert.equal(now.rarity, it.rarity); if (it.slot === 'weapon') assert.ok(now.power >= it.power * .9, `${it.name} ${it.power} > ${now.name} ${now.power}`); for (const v of Object.values(now.mods)) assert.ok(Number.isFinite(v)); assert.equal(retrain(p).length, 0) }
+  assert.ok(n > 50)
+})
+test('most hand-held finds suit the finder', () => { const r = { s: 5 }; let mine = 0, all = 0; for (let i = 0; i < 4000; i++) { const it = rollItem(r, 5, 0, 0, 'stillhand'); if (it.slot !== 'weapon' && it.slot !== 'off') continue; all++; if (canUse('stillhand', it)) mine++ } assert.ok(mine / all > .7 && mine < all, `${mine}/${all}`) })
+test('a monk with a staff strikes further away, in its element, and the third blow runs on', () => {
+  const hit = (staff: string | null, dx: number, secs = .2) => { const { w, pl } = arena('stillhand'); ring(w, pl.x, pl.y, 9); if (staff) pl.p.gear.weapon = { ...pl.p.gear.weapon!, name: 'Honest ' + staff }; const e = post(w, pl.x + dx, pl.y), i = noInput(); i.ax = 1; i.ay = 0; i.use[0] = true; const seen = new Set<string>(); for (let t = 0; t < secs * 60; t++) { step(w, { a: i }, 1 / 60); for (const q of w.events) if (q.t === 'fx') seen.add(q.element); w.events = [] } return { hurt: 1e6 - e.hp, seen } }
+  assert.equal(hit(null, 3.2).hurt, 0); const s = hit('Storm Staff', 3.2); assert.ok(s.hurt > 0); assert.deepEqual([...s.seen], ['storm']); assert.ok(hit('Frost Staff', 1).seen.has('frost'))
 })

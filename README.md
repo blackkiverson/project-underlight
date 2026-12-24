@@ -39,6 +39,9 @@ Four dungeons of three floors each, looping after floor 12 with tougher versions
 - Shields: anyone with a Door Shield in the off hand can block (`Input.block`, right mouse). Only attacks from the front are stopped. `SHIELD` holds the numbers. `hurt()` needs a `from` position for an attack to be blockable; ground hazards have none on purpose.
 - Ultimates that fall are `Burst`s placed by `drop()`. `Wave`s run along the ground, `air` is a leap and `blitz` is a chain of lightning steps.
 
+## Who can use what
+`CLASSES[...].trained` lists the weapons, off-hand items and armour weights of each class. `equip` refuses a weapon or off-hand item outside it. Armour of another weight fits but gives half its armour. Three in four hand-held drops suit the finder. `retrain` converts what an older character was wearing. A base item can carry `reach`, `element` and `text`; the monk's staffs use all three.
+
 ## Interface
 `hud.ts` draws the orbs, the statues (the gear screen figure of your class, cut from stone), the metal frames and a picture for every skill. CSS picks the frames up as `--frame` and `--plate`.
 
@@ -50,3 +53,9 @@ Every push to `main` runs the tests, builds and publishes to GitHub Pages (`.git
 
 ## Touch
 `touch.ts` turns thumbs into the same `Input` as the keyboard: a stick on the left, attack, three skills and the dash on the right. A tap picks the nearest enemy in sight, a drag aims. It switches on with the first touch and off with the first mouse click. `npm run dev:phone` serves the game to other devices on your Wi-Fi, on port 5198. Saves stay on each device.
+
+## Full screen
+`screen.ts`. On touch, Begin and Continue ask for full screen, and a Full button brings it back after leaving. iPhone Safari does not allow it, so iPhones are shown the Home Screen steps. Home Screen copies on iPhone keep their own save.
+
+## Front of the game
+`index.html` holds the loading screen, so it shows before the code arrives; `curtain.ts` drives it and brings it back between floors. `menu.ts` has the main menu, its pages, the pause menu and the shared settings. `prefs.ts` keeps device settings. The leaderboard lists characters played on this device (`underlight.records.v1`). Friends and Shop are honest empty pages until there is a server. `ui.solo` decides whether menus stop the world: turn it off for online play.
