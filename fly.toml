@@ -3,6 +3,8 @@
 app = "project-underlight"
 primary_region = "lhr"
 kill_signal = "SIGTERM"
+# time to write everyone's characters down
+kill_timeout = "10s"
 
 [env]
   HOST = "0.0.0.0"

@@ -1,6 +1,7 @@
 import '@fontsource/jersey-10/400.css'
 import { fill } from './screen.ts'
-import { incoming, invited, record, title } from './menu.ts'
+import { incoming, invited, record, returned, title } from './menu.ts'
+import { account } from './account.ts'
 import { all, hold, put, unpack } from './store.ts'
 import type { Run } from './store.ts'
 import { Net } from './net.ts'
@@ -70,18 +71,18 @@ const touch = new Touch(cv, () => CLASSES[me.p.cls].skills, (x, y) => { if (ui.p
 ui.touch = view.touch = touch.on; view.size()
 ui.world = world; ui.me = me
 /** Join a shared floor with a copy of a character. Nothing that happens there is saved. */
-const together = async (p: Profile, code: string, depth: number, lag: Lag, wild = false): Promise<string | null> => {
-  const n = new Net(lag)
-  n.onFloor = w => { net = n; ME = n.id; me = n.me; me.filter = prefs.names; live = true; gate = null; ui.solo = false; ui.act = act; const first = ui.panel === 'title'; enter(w); if (ui.panel === 'dead' || first) ui.open('none'); if (first) ui.say(`Room ${n.code}. Others can join with that code.`, 'good'); else ui.say(w.wild ? 'Back at the gate.' : `Floor ${w.depth}.`) }
+const together = async (p: Profile, code: string, depth: number, lag: Lag, wild = false, char?: string): Promise<string | null> => {
+  const n = new Net(lag); n.kept = !!char
+  n.onFloor = w => { net = n; ME = n.id; me = n.me; me.filter = prefs.names; live = true; gate = null; ui.solo = false; ui.act = act; const first = ui.panel === 'title'; enter(w); if (ui.panel === 'dead' || first) ui.open('none'); if (first) ui.say(`Room ${n.code}. Others can join with that code.`, 'good'); else ui.say(w.wild ? 'Back at the gate.' : w.depth ? `Floor ${w.depth}.` : 'Back in Lanternreach.') }
   n.onProfile = () => { if (net === n && ui.panel === 'gear') ui.open('gear'); if (net === n && ui.panel === 'yard') ui.yard() }
   n.onEnd = why => { if (net === n) { ui.leave(); ui.say(why, 'bad') } }
-  return n.join(p, code, depth, wild)
+  return n.join(p, code, depth, wild, char ? { session: account.session, char } : undefined)
 }
 /** Menu orders go to the server. Anything that only touches your own things is shown at once. */
 const act = (a: Act): boolean => { if (!net || me.dead) return false; if (a.do === 'settle' && a.free && !canFree(me, a.id)) return false; const ok = a.do === 'settle' || a.do === 'craft' || perform(world, me, a); if (ok) net.act(a); return ok }
 const alone = ui.act
 /** The front of the game, before a character is chosen and after leaving one. */
-const front = () => { const wide = () => { if (touch.on) void fill(); hold() }; title(ui, { begin: (c, n) => { wide(); begin(newProfile(c, n)) }, resume: s => { wide(); begin(s.p, s.run) }, together: (p, code, depth, lag, wild) => { wide(); return together(p, code, depth, lag, wild) } }) }
+const front = () => { const wide = () => { if (touch.on) void fill(); hold() }; title(ui, { begin: (c, n) => { wide(); begin(newProfile(c, n)) }, resume: s => { wide(); begin(s.p, s.run) }, together: (p, code, depth, lag, wild, char) => { wide(); return together(p, code, depth, lag, wild, char) } }) }
 /** A character arriving in the link. It is only offered, never added without a yes. */
 const arrive = async () => {
   if (location.hash.startsWith('#r=') && !live) { const code = location.hash.slice(3, 11); history.replaceState(null, '', location.pathname + location.search); invited(ui, code); return }
@@ -91,7 +92,7 @@ const arrive = async () => {
   incoming(ui, await unpack(code))
 }
 addEventListener('hashchange', () => void arrive())
-ui.leave = () => { save(); if (net) { net.close(); net = null; ME = 'local'; ui.solo = true; ui.act = alone; ui.net('') } live = false; gate = null; me = makePlayer(ME, newProfile('bulwark', '')); enter(makeWorld(0, 1, [me])); front() }
+ui.leave = () => { save(); const kept = !!net?.kept; if (net) { net.close(); net = null; ME = 'local'; ui.solo = true; ui.act = alone; ui.net('') } live = false; gate = null; me = makePlayer(ME, newProfile('bulwark', '')); enter(makeWorld(0, 1, [me])); front(); if (kept) returned(ui) }
 document.getElementById('ui')!.addEventListener('click', e => { if ((e.target as HTMLElement).closest('.fill')) void fill() })
 
 const keys = new Set<string>(), once = new Set<string>()
@@ -133,6 +134,7 @@ function prompt(): string {
   if (ui.panel !== 'none' || me.dead) return ''
   const n = world.depth ? undefined : nearNpc(), at = reachable(world, me)
   if (at?.kind === 'item') return `Pick up ${at.drop.item!.name}`
+  if (net && !world.depth) return atExit() || atEast() ? 'Choose where to go' : ''
   if (n) return `Talk to ${nameOf(n.v)}`
   if (atGate()) return gate!.world.wild ? 'Go back to the Reach' : `Go back to floor ${gate!.world.depth}`
   if (atEast()) return 'Leave by the East Gate'
@@ -154,7 +156,7 @@ function read(): Input {
   }
   i.use = [down || once.has('LMB'), k('KeyQ'), k('KeyE'), k('KeyR')]; i.dodge = k('ShiftLeft') || k('ShiftRight'); i.block = guard; i.recall = k('KeyT'); i.interact = once.has('KeyF'); i.take = take; take = 0
   if (thumb) { i.use = i.use.map((u, n) => u || thumb!.use[n]!) as Input['use']; i.dodge ||= thumb.dodge; i.recall ||= thumb.recall; i.block ||= thumb.block }
-  if (i.interact && !world.depth && reachable(world, me)?.kind !== 'item') { const n = nearNpc(); if (n) { ui.npc = n.v; ui.line++; ui.open('npc') } else if (atGate()) back(); else if (atEast()) ui.open('reach'); else if (atExit()) ui.open('shaft'); return noInput() }
+  if (i.interact && !world.depth && reachable(world, me)?.kind !== 'item') { if (net) { if (atExit() || atEast()) ui.leave(); return noInput() } const n = nearNpc(); if (n) { ui.npc = n.v; ui.line++; ui.open('npc') } else if (atGate()) back(); else if (atEast()) ui.open('reach'); else if (atExit()) ui.open('shaft'); return noInput() }
   return i
 }
 
@@ -174,7 +176,7 @@ function conduct(dt: number) {
 
 /** What the server needs to know differently: which item you meant, and that there is no gate home here. */
 const online = (i: Input): Input => {
-  if (i.recall && once.has('KeyT')) ui.say('Gates home are not part of the online test.')
+  if (i.recall && once.has('KeyT')) ui.say(!world.depth ? 'You are already home.' : net?.kept ? 'To go home, open the menu and choose Leave. What you carry is banked.' : 'Gates home are not part of online play yet.')
   i.recall = false; if (i.interact) { const at = reachable(world, me); if (at?.kind === 'item') { i.take = at.drop.id; i.interact = false } }
   return i
 }

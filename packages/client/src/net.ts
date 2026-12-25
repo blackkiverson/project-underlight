@@ -11,6 +11,8 @@ const SERVER = import.meta.env.VITE_GAME_SERVER as string | undefined
 export const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 /** The public game only offers this once it has been given a server. */
 export const ONLINE = LOCAL || !!SERVER
+/** Whether the server has somewhere to keep accounts. */
+export const ACCOUNTS = LOCAL || !!import.meta.env.VITE_ACCOUNTS
 
 type Live = Record<string, unknown> & { x?: number; y?: number }
 interface Track { o: Record<string, unknown>; q: { t: number; v: Live }[]; end: number; /** Your own shots and throws: how far ahead of the server's news to show them, in seconds. */ lead?: number; from?: number }
@@ -27,7 +29,7 @@ function between(a: Live, b: Live, u: number): Live {
 }
 
 export class Net {
-  id = ''; code = ''; me!: Player; world!: World; rtt = 0; delay = 100; people = 1; /** Bytes in the last second. */ rate = 0; /** Times your position had to be corrected by more than a step. */ fixes = 0; away = false
+  /** A saved character: what happens is kept. */ kept = false; id = ''; code = ''; me!: Player; world!: World; rtt = 0; delay = 100; people = 1; /** Bytes in the last second. */ rate = 0; /** Times your position had to be corrected by more than a step. */ fixes = 0; away = false
   onFloor: (w: World) => void = () => {}; onEnd: (why: string) => void = () => {}; onProfile: () => void = () => {}
   private ws: WebSocket | null = null; private token = ''; private lag: Lag; private url: string; private done = false; private left = 0; private floor = 0
   private ghost!: World; private seq = 0; private pending: { n: number; i: Input }[] = []; private out: Packed[] = []; private base: Person = {}
@@ -36,10 +38,10 @@ export class Net {
   constructor(lag: Lag, url: string = SERVER ?? `ws://localhost:${NET_PORT}`) { this.lag = lag; this.url = url }
 
   /** Open a room, or join one. Resolves to an error in plain words, or null once you are in. */
-  join(p: Profile, code: string, depth: number, wild = false): Promise<string | null> {
+  join(p: Profile, code: string, depth: number, wild = false, saved?: { session: string; char: string }): Promise<string | null> {
     return new Promise(ok => {
       let settled = false; const end = (why: string | null) => { if (!settled) { settled = true; ok(why); if (why) this.close() } }
-      this.connect(() => this.send({ k: 'join', code, depth, wild, p }), m => { if (m.k === 'e') end(m.why); if (m.k === 'f') end(null) }, () => end(SERVER ? 'The game server did not answer. It may be waking up, so try again in a moment.' : 'The game server is not running. Start it with "npm run online" in the project folder.'))
+      this.connect(() => this.send({ k: 'join', code, depth, wild, p: saved ? null : p, ...saved }), m => { if (m.k === 'e') end(m.why); if (m.k === 'f') end(null) }, () => end(SERVER ? 'The game server did not answer. It may be waking up, so try again in a moment.' : 'The game server is not running. Start it with "npm run online" in the project folder.'))
     })
   }
   private connect(hello: () => void, watch: (m: Down) => void, fail: () => void) {
