@@ -47,8 +47,8 @@ export const openThing = (kind: ThingKind, id: number, still: unknown[]): Obj =>
 export const openLive = (kind: ThingKind, live: unknown[]): Obj => Object.fromEntries(THINGS[kind].live.map((k, i) => [k, open(kind, k, live[i])]))
 
 // ---- players
-const MINE = ['x', 'y', 'fx', 'fy', 'hp', 'focus', 'cds', 'buffs', 'swing', 'swingSkill', 'swingMax', 'act', 'aim', 'barrier', 'barrierT', 'combo', 'comboT', 'channel', 'pulse', 'blood', 'drain', 'beam', 'wick', 'gutter', 'moving', 'dash', 'dvx', 'dvy', 'dashSkill', 'iframes', 'dodgeCd', 'hurt', 'dead', 'purse', 'burden', 'spared', 'snared', 'stam', 'stamWait', 'guardDown', 'block', 'blockT', 'lowered', 'air', 'blitz', 'pack'] as const
-const THEIRS = ['x', 'y', 'fx', 'fy', 'hp', 'buffs', 'swing', 'swingMax', 'act', 'barrier', 'channel', 'blood', 'drain', 'beam', 'wick', 'gutter', 'moving', 'dash', 'dvx', 'dvy', 'dashSkill', 'hurt', 'dead', 'block', 'blockT', 'stam', 'guardDown', 'air'] as const
+const MINE = ['x', 'y', 'fx', 'fy', 'hp', 'focus', 'cds', 'buffs', 'swing', 'swingSkill', 'swingMax', 'act', 'aim', 'barrier', 'barrierT', 'combo', 'comboT', 'channel', 'pulse', 'blood', 'drain', 'beam', 'wick', 'gutter', 'moving', 'dash', 'dvx', 'dvy', 'dashSkill', 'iframes', 'dodgeCd', 'hurt', 'dead', 'purse', 'burden', 'spared', 'snared', 'stam', 'stamWait', 'guardDown', 'block', 'blockT', 'lowered', 'air', 'blitz', 'pack', 'sack', 'dig'] as const
+const THEIRS = ['x', 'y', 'fx', 'fy', 'hp', 'buffs', 'swing', 'swingMax', 'act', 'barrier', 'channel', 'blood', 'drain', 'beam', 'wick', 'gutter', 'moving', 'dash', 'dvx', 'dvy', 'dashSkill', 'hurt', 'dead', 'block', 'blockT', 'stam', 'guardDown', 'air', 'dig'] as const
 export type Person = Partial<Pick<Player, typeof MINE[number]>>
 /** What others may know about you: how you look and how strong you are, not what you own. */
 export const publicly = (p: Profile) => ({ name: p.name, cls: p.cls, level: p.level, gear: p.gear })
@@ -57,9 +57,9 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000
 
 // ---- messages
 export type Things = Partial<Record<ThingKind, unknown[][]>>
-export type Up = { k: 'join'; code: string; depth: number; p: unknown; token?: string } | { k: 'i'; f: number; n: number; i: Packed[] } | { k: 'act'; a: unknown } | { k: 'rise' } | { k: 'ping'; c: number } | { k: 'bye' }
-export interface Snapshot { k: 's'; /** Server tick. */ n: number; /** Your last input it includes. */ a: number; left: number; debtor: World['debtor']; me?: Person; they?: Record<string, Person>; now?: Things; gone?: Partial<Record<ThingKind, number[]>>; ev?: GameEvent[] }
-export type Down = Snapshot | { k: 'w'; you: string; token: string; code: string } | { k: 'f'; f: number; depth: number; seed: number; sum: number } | { k: 'p'; id: string; p: Partial<Profile>; /** Yours: sent with the most life you can have. */ mine: boolean; maxHp: number } | { k: 'l'; id: string } | { k: 'pong'; c: number } | { k: 'e'; why: string }
+export type Up = { k: 'join'; code: string; depth: number; /** Open the Reach, not a floor. */ wild?: boolean; p: unknown; token?: string } | { k: 'i'; f: number; n: number; i: Packed[] } | { k: 'act'; a: unknown } | { k: 'rise' } | { k: 'ping'; c: number } | { k: 'bye' }
+export interface Snapshot { k: 's'; /** Server tick. */ n: number; /** Your last input it includes. */ a: number; left: number; debtor: World['debtor']; /** Digging sites that changed: which, and how much is left. */ lodes?: [number, number][]; me?: Person; they?: Record<string, Person>; now?: Things; gone?: Partial<Record<ThingKind, number[]>>; ev?: GameEvent[] }
+export type Down = Snapshot | { k: 'w'; you: string; token: string; code: string } | { k: 'f'; f: number; depth: number; seed: number; sum: number; wild: boolean } | { k: 'p'; id: string; p: Partial<Profile>; /** Yours: sent with the most life you can have. */ mine: boolean; maxHp: number } | { k: 'l'; id: string } | { k: 'pong'; c: number } | { k: 'e'; why: string }
 
 /** A number both ends can compare, to be sure they built the same floor. */
 export const floorSum = (w: World) => { let n = 7; for (const v of w.map.solid) n = (n * 31 + v) | 0; for (const p of w.map.props) n = (n * 31 + Math.round(p.x * 8) + Math.round(p.y * 8)) | 0; return n }
@@ -80,14 +80,15 @@ export class Teller {
   private person(pl: Player, mine: boolean): Person | undefined {
     const out: Obj = {}, q = mine ? r3 : r2; let any = false
     for (const k of mine ? MINE : THEIRS) {
-      const raw = pl[k as 'x'] as unknown, v = k === 'lowered' ? Math.min(9, r2(raw as number)) : k === 'blockT' ? Math.min(3, r2(raw as number)) : typeof raw === 'number' ? q(raw) : k === 'cds' ? (raw as number[]).map(r3) : raw
+      const raw = pl[k as 'x'] as unknown, v = k === 'lowered' ? Math.min(9, r2(raw as number)) : k === 'blockT' ? Math.min(3, r2(raw as number)) : typeof raw === 'number' ? q(raw) : k === 'cds' ? (raw as number[]).map(r3) : k === 'dig' ? raw && { ...(raw as object), t: r2((raw as { t: number }).t) } : raw
       if (this.news(`w.${pl.id}.${k}`, v)) { out[k] = v; any = true }
     }
     return any ? out as Person : undefined
   }
-  world(w: World, me: Player): Pick<Snapshot, 'me' | 'they' | 'now' | 'gone'> {
-    const out: Pick<Snapshot, 'me' | 'they' | 'now' | 'gone'> = {}, mine = this.person(me, true); if (mine) out.me = mine
+  world(w: World, me: Player): Pick<Snapshot, 'me' | 'they' | 'now' | 'gone' | 'lodes'> {
+    const out: Pick<Snapshot, 'me' | 'they' | 'now' | 'gone' | 'lodes'> = {}, mine = this.person(me, true); if (mine) out.me = mine
     for (const pl of Object.values(w.players)) if (pl !== me) { const q = this.person(pl, false); if (q) (out.they ??= {})[pl.id] = q }
+    for (const o of w.lodes) if (this.news(`o.${o.id}`, o.left)) (out.lodes ??= []).push([o.id, o.left])
     for (const kind of KINDS) {
       let known = this.seen.get(kind); if (!known) this.seen.set(kind, known = new Set())
       const here = new Set<number>(), { still, live } = THINGS[kind]

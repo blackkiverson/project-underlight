@@ -11,7 +11,7 @@ import { canFill, fill, HOME_STEPS } from './screen.ts'
 import { keepPrefs, prefs } from './prefs.ts'
 import { all, linkFor, pack, put, remove, SLOTS_MAX, unpack } from './store.ts'
 import type { Saved } from './store.ts'
-import { LAGS, ONLINE } from './net.ts'
+import { LAGS, LOCAL, ONLINE } from './net.ts'
 import type { Lag } from './net.ts'
 
 // ---- records: every character played on this device
@@ -44,11 +44,11 @@ export function bindSettings(ui: UI, again: () => void): void {
 }
 
 // ---- the main menu
-export interface Start { begin: (cls: ClassId, name: string) => void; resume: (s: Saved) => void; /** Resolves to what went wrong, or null. */ together: (p: Profile, code: string, depth: number, lag: Lag) => Promise<string | null> }
+export interface Start { begin: (cls: ClassId, name: string) => void; resume: (s: Saved) => void; /** Resolves to what went wrong, or null. */ together: (p: Profile, code: string, depth: number, lag: Lag, wild?: boolean) => Promise<string | null> }
 type Page = 'main' | 'chars' | 'move' | 'new' | 'together' | 'guilds' | 'board' | 'friends' | 'shop' | 'settings' | 'help'
 const NAV: [Page, string][] = [['new', 'Begin'], ['chars', 'Characters'], ...(ONLINE ? [['together', 'Play together'] as [Page, string]] : []), ['guilds', 'Guilds'], ['board', 'Leaderboard'], ['friends', 'Friends'], ['shop', 'Shop'], ['settings', 'Settings'], ['help', 'How to play']]
 const LATER = new Set<Page>(['friends', 'shop'])
-let page: Page = 'main', cls: ClassId = 'bulwark', now: Start, figure = 0, cast: Saved[] = [], moving: Saved | null = null, sure = 0, offer: Saved | null = null, note = '', room = '', who1 = '', deep = 1, far = 0, busy = false
+let page: Page = 'main', cls: ClassId = 'bulwark', now: Start, figure = 0, cast: Saved[] = [], moving: Saved | null = null, sure = 0, offer: Saved | null = null, note = '', room = '', who1 = '', deep = 'w4', far = 0, busy = false
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 
 export function title(ui: UI, s: Start): void { now = s; page = 'main'; clear(); show(ui) }
@@ -62,19 +62,19 @@ export function incoming(ui: UI, s: Saved | null): void { page = 'chars'; clear(
 export function invited(ui: UI, code: string): void { if (!ONLINE) return; page = 'together'; clear(); room = code.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); show(ui) }
 function togetherHTML(): string {
   const kinds = Object.keys(CLASSES) as ClassId[], pickOf = (v: string, t: string) => `<option value="${v}" ${v === who1 ? 'selected' : ''}>${t}</option>`
-  return `<h2>Play together <small>test</small></h2><p>Up to four players on one floor. It uses a copy of your character: nothing you win, lose or change here is saved.</p>
+  return `<h2>Play together <small>test</small></h2><p>Up to four on a dungeon floor, or eight out in the Reach. It uses a copy of your character: nothing you win, lose or change here is saved.</p>
     <div class="form"><label>Play as <select data-w="who">${cast.map(s => pickOf(String(s.p.born), `${esc(s.p.name)}, level ${s.p.level} ${CLASSES[s.p.cls].name}`)).join('')}${kinds.map(k => pickOf(k, `New ${CLASSES[k].name}`)).join('')}</select></label>
-    <label>Pretend distance to the server <select data-w="far">${LAGS.map((l, i) => `<option value="${i}" ${i === far ? 'selected' : ''}>${l.name}${l.rtt ? `, about ${l.rtt} ms` : ''}</option>`).join('')}</select></label></div>
-    <div class="ways"><section><h3>Open a room</h3><label>Floor <select data-w="deep">${Array.from({ length: 16 }, (_, i) => `<option ${i + 1 === deep ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label><button class="${room ? '' : 'main'}" data-open ${busy ? 'disabled' : ''}>Open</button></section>
+    <label ${LOCAL ? '' : 'hidden'}>Pretend distance to the server <select data-w="far">${LAGS.map((l, i) => `<option value="${i}" ${i === far ? 'selected' : ''}>${l.name}${l.rtt ? `, about ${l.rtt} ms` : ''}</option>`).join('')}</select></label></div>
+    <div class="ways"><section><h3>Open a room</h3><label>Where <select data-w="deep"><optgroup label="The Unlit Reach">${[4, 8, 12, 16].map(n => `<option value="w${n}" ${deep === `w${n}` ? 'selected' : ''}>Reach, floor ${n} danger</option>`).join('')}</optgroup><optgroup label="The shaft">${Array.from({ length: 16 }, (_, i) => `<option value="${i + 1}" ${deep === String(i + 1) ? 'selected' : ''}>Floor ${i + 1}</option>`).join('')}</optgroup></select></label><button class="${room ? '' : 'main'}" data-open ${busy ? 'disabled' : ''}>Open</button></section>
     <form class="joinf"><h3>Join a room</h3><label>Code <input maxlength="4" value="${esc(room)}" autocomplete="off" autocapitalize="characters" spellcheck="false" size="6"></label><button class="${room ? 'main' : ''}" ${busy ? 'disabled' : ''}>Join</button></form></div>
-    <p class="${note ? 'warn' : 'note'}" role="status">${note || 'To try it alone, open the game in two windows side by side. A window that is covered or minimised stops playing.'}</p>`
+    <p class="${note ? 'warn' : 'note'}" role="status">${note || (LOCAL ? 'To try it alone, open the game in two windows side by side. A window that is covered or minimised stops playing.' : 'Open a room, then send your friend the four letters shown at the top. The number beside them is your delay in milliseconds.')}</p>`
 }
 function bindTogether(ui: UI): void {
   const pick = (k: string) => ui.box.querySelector<HTMLSelectElement>(`[data-w=${k}]`)!, f = ui.box.querySelector<HTMLFormElement>('.joinf')!, field = f.querySelector('input')!
-  const keep = () => { who1 = pick('who').value; far = +pick('far').value; deep = +pick('deep').value; room = field.value.toUpperCase().trim() }
+  const keep = () => { who1 = pick('who').value; far = +pick('far').value; deep = pick('deep').value; room = field.value.toUpperCase().trim() }
   const go = async (code: string) => {
     keep(); const s = cast.find(q => String(q.p.born) === who1), p = s ? structuredClone(s.p) : newProfile(who1 as ClassId, CLASSES[who1 as ClassId].name)
-    busy = true; note = ''; show(ui); const why = await now.together(p, code, deep, LAGS[far]!); busy = false; if (why) { note = why; if (ui.panel === 'title') show(ui) } else room = ''
+    busy = true; note = ''; show(ui); const why = await now.together(p, code, +deep.replace('w', ''), LAGS[far]!, deep[0] === 'w'); busy = false; if (why) { note = why; if (ui.panel === 'title') show(ui) } else room = ''
   }
   ui.on('[data-open]', () => void go('')); f.onsubmit = e => { e.preventDefault(); keep(); if (room.length === 4) void go(room); else { note = 'A room code has four letters.'; show(ui) } }
 }

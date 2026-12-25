@@ -1,8 +1,8 @@
 // One shared floor and the people on it. Knows nothing about sockets, so tests can drive it directly.
-import { arrive, cleanAct, cleanProfile, concerns, floorSum, makePlayer, makeWorld, noInput, openInput, perform, publicly, retrain, revive, SNAP, step, Teller, tidyEvent } from '@underlight/shared'
+import { arrive, cleanAct, cleanProfile, concerns, floorSum, makePlayer, makeWorld, noInput, openInput, perform, publicly, regrow, retrain, revive, SNAP, step, toughen, Teller, tidyEvent } from '@underlight/shared'
 import type { Down, GameEvent, Input, Player, Snapshot, World } from '@underlight/shared'
 
-export const SEATS = 4, AWAY = 20 * 60, BUFFER = 3, BACKLOG = 8
+export const SEATS = 4, WILD_SEATS = 8, AWAY = 20 * 60, BUFFER = 3, BACKLOG = 8
 interface Queued { n: number; i: Input }
 /** Two inputs made into one, keeping every button press. */
 const fold = (a: Queued, b: Queued): Queued => ({ n: b.n, i: { ...b.i, use: b.i.use.map((u, k) => u || a.i.use[k]!) as Input['use'], dodge: b.i.dodge || a.i.dodge, interact: b.i.interact || a.i.interact, take: b.i.take || a.i.take } })
@@ -14,15 +14,15 @@ export interface Seat {
 const say = (who: string, text: string, tone: 'plain' | 'good' | 'bad' = 'plain'): GameEvent => ({ t: 'say', who, text, tone })
 
 export class Room {
-  code: string; world: World; seats = new Map<string, Seat>(); tick = 0; floor = 0; private next = 1; private events: GameEvent[] = []; private rand: () => number
-  constructor(code: string, depth: number, rand: () => number = Math.random) { this.code = code; this.rand = rand; this.world = makeWorld(Math.max(1, Math.min(99, Math.floor(depth) || 1)), this.seed(), []) }
+  code: string; world: World; seats = new Map<string, Seat>(); tick = 0; floor = 0; private next = 1; private events: GameEvent[] = []; private rand: () => number; private idle = new Map<number, number>(); /** Most people it holds. */ most: number
+  constructor(code: string, depth: number, rand: () => number = Math.random, wild = false) { this.code = code; this.rand = rand; this.most = wild ? WILD_SEATS : SEATS; this.world = makeWorld(Math.max(wild ? 4 : 1, Math.min(99, Math.floor(depth) || 1)), this.seed(), [], wild); this.world.shared = true }
   private seed() { return (this.rand() * 2 ** 31) | 0 }
 
   /** Take a seat with a copy of a character. Null if the room is full or the character makes no sense. */
   join(raw: unknown, token: string, send: Seat['send']): Seat | null {
-    const p = cleanProfile(raw); if (!p || this.seats.size >= SEATS) return null
+    const p = cleanProfile(raw); if (!p || this.seats.size >= this.most) return null
     retrain(p); const pl = makePlayer(`p${this.next++}`, p), seat: Seat = { id: pl.id, token, pl, tell: new Teller(), send, queue: [], last: noInput(), idle: 0, owed: 0, low: 99, watch: 0, ready: false, ack: 0, away: 0 }
-    this.seats.set(seat.id, seat); arrive(this.world, pl, this.seats.size - 1); this.greet(seat); this.all(`${p.name} is here.`, seat.id); return seat
+    this.seats.set(seat.id, seat); arrive(this.world, pl, this.seats.size - 1); if (this.world.wild) toughen(this.world, this.seats.size); this.greet(seat); this.all(`${p.name} is here.`, seat.id); return seat
   }
   /** Pick up where a dropped connection left off. */
   resume(token: string, send: Seat['send']): Seat | null {
@@ -30,7 +30,7 @@ export class Room {
     seat.send = send; seat.away = 0; this.greet(seat); return seat
   }
   private greet(s: Seat) { s.tell.reset(); s.queue = []; s.ready = false; s.send?.({ k: 'w', you: s.id, token: s.token, code: this.code }); this.show(s) }
-  private show(s: Seat) { s.tell.reset(); s.queue = []; s.ready = false; s.last = noInput(); s.send?.({ k: 'f', f: this.floor, depth: this.world.depth, seed: this.world.seed, sum: floorSum(this.world) }) }
+  private show(s: Seat) { s.tell.reset(); s.queue = []; s.ready = false; s.last = noInput(); s.send?.({ k: 'f', f: this.floor, depth: this.world.depth, seed: this.world.seed, sum: floorSum(this.world), wild: !!this.world.wild }) }
   drop(s: Seat) { s.send = null; s.queue = []; s.last = noInput() }
   leave(s: Seat) { if (!this.seats.delete(s.id)) return; delete this.world.players[s.id]; for (const o of this.seats.values()) o.send?.({ k: 'l', id: s.id }); this.all(`${s.pl.p.name} has left.`) }
   private all(text: string, but = '') { for (const s of this.seats.values()) if (s.id !== but) this.events.push(say(s.id, text)) }
@@ -60,6 +60,7 @@ export class Room {
     this.tick++; const inputs: Record<string, Input> = {}
     for (const s of [...this.seats.values()]) { if (!s.send && ++s.away > AWAY) { this.leave(s); continue } inputs[s.id] = this.pull(s) }
     step(this.world, inputs, 1 / 60)
+    if (this.world.wild && this.tick % 60 === 0) { regrow(this.world, this.idle); toughen(this.world, this.seats.size) }
     let down: GameEvent | undefined
     for (const e of this.world.events) {
       if (e.t === 'descend') down = e
@@ -73,7 +74,7 @@ export class Room {
     const [x, y] = this.world.map.exit, up = [...this.seats.values()].filter(s => !s.pl.dead && s.send), late = up.filter(s => Math.hypot(s.pl.x - x, s.pl.y - y) > 5)
     if (late.length) { this.events.push(say(by, `Waiting for ${late.map(s => s.pl.p.name).join(' and ')} at the stairs.`)); for (const s of late) this.events.push(say(s.id, `${this.world.players[by]!.p.name} is waiting for you at the stairs.`)); return }
     const all = [...this.seats.values()]; for (const s of all) { if (s.pl.dead) revive(s.pl); s.pl.p.deepest = Math.max(s.pl.p.deepest, this.world.depth + 1); s.pl.p.floor = this.world.depth + 1 }
-    this.floor++; this.events = []; this.world = makeWorld(this.world.depth + 1, this.seed(), all.map(s => s.pl)); for (const s of all) this.show(s)
+    this.floor++; this.events = []; this.world = makeWorld(this.world.depth + 1, this.seed(), all.map(s => s.pl)); this.world.shared = true; for (const s of all) this.show(s)
   }
   private tellAll() {
     const evs = this.events; this.events = []

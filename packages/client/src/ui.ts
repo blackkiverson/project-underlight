@@ -27,7 +27,7 @@ const SLOT_ART: Record<Slot, [string, number, number]> = { weapon: ['Weapon', 54
 const GHOST: Record<Exclude<Slot, 'weapon'>, string> = { helm: 'Slit Helm', body: 'Gate Plate', hands: 'Anvil Mitts', charm: 'Bent Penny', off: 'Door Shield', boots: 'Drover Boots', ring: 'Lucky Loop', ring2: 'Lucky Loop' }
 /** Everything a swap can change, in the order it is listed. */
 const COMPARE: [keyof Stats & string, string, string][] = [['power', 'Power', ''], ['dmgPct', 'Damage', '%'], ['elePct', 'Elemental', '%'], ['crit', 'Critical chance', '%'], ['critMult', 'Critical damage', '%'], ['maxHp', 'Life', ''], ['armour', 'Armour', ''], ['regen', 'Life per second', ''], ['leech', 'Leech', '%'], ['maxFocus', 'Focus', ''], ['focusRegen', 'Focus per second', ''], ['luck', 'Luck', ''], ['speed', 'Move speed', '%'], ['cdr', 'Cooldown', '%'], ['area', 'Area', '%'], ['thorns', 'Reflect', '%']]
-export type Panel = 'none' | 'gear' | 'web' | 'npc' | 'dead' | 'title' | 'help' | 'shaft' | 'debtor' | 'pause' | 'settings' | 'reach'
+export type Panel = 'none' | 'gear' | 'web' | 'npc' | 'dead' | 'title' | 'help' | 'shaft' | 'debtor' | 'pause' | 'settings' | 'reach' | 'yard'
 
 export class UI {
   panel: Panel = 'title'; npc = 0; line = 0; sel = ''
@@ -56,7 +56,7 @@ export class UI {
     const q = el.getBoundingClientRect(); this.card.style.left = `${Math.max(6, Math.min(innerWidth - this.card.offsetWidth - 6, q.left + q.width / 2 - this.card.offsetWidth / 2))}px`; this.card.style.top = `${Math.max(6, (el.closest('.wing') ?? el).getBoundingClientRect().top - this.card.offsetHeight - 6)}px`
   }
   say(text: string, tone = 'plain') { const d = document.createElement('div'); d.className = `toast ${tone}`; d.textContent = text; this.toast.append(d); while (this.toast.children.length > 4) this.toast.firstChild!.remove(); setTimeout(() => d.remove(), tone === 'dread' ? 5000 : 3200) }
-  open(p: Panel) { this.panel = p; this.card.hidden = true; this.doll = ''; this.trying = null; this.box.hidden = p === 'none'; this.box.className = `panel p-${p}`; if (p === 'gear') this.gear(); if (p === 'web') this.web(); if (p === 'npc') this.talk(); if (p === 'help') this.help(); if (p === 'shaft') this.shaft(); if (p === 'reach') this.reach(); if (p === 'debtor') this.debtor(null); if (p === 'pause') pause(this, this.leave); if (p === 'settings') settings(this); this.box.scrollTop = 0 }
+  open(p: Panel) { this.panel = p; this.card.hidden = true; this.doll = ''; this.trying = null; this.box.hidden = p === 'none'; this.box.className = `panel p-${p}`; if (p === 'gear') this.gear(); if (p === 'web') this.web(); if (p === 'npc') this.talk(); if (p === 'help') this.help(); if (p === 'shaft') this.shaft(); if (p === 'reach') this.reach(); if (p === 'yard') this.yard(); if (p === 'debtor') this.debtor(null); if (p === 'pause') pause(this, this.leave); if (p === 'settings') settings(this); this.box.scrollTop = 0 }
   /** The line that says who is here and how far away the server is. */
   net(text: string) { if (this.wire.textContent !== text) this.wire.textContent = text; this.wire.hidden = !text }
   close() { if (this.panel === 'title') menuBack(this); else if (this.panel === 'settings') this.open('pause'); else if (this.panel !== 'dead') this.open('none') }
@@ -224,14 +224,22 @@ export class UI {
       <h3>What is out there</h3>${matList(p.mats, true)}<p class="note">Fall, and you lose what you gathered and carried. What you wear, and your floor in the shaft, are safe.</p><div class="acts"><button class="${this.gate ? '' : 'main'}" data-go>Walk out</button></div>`
     this.on('.x', () => this.close()); this.on('[data-go]', () => { this.close(); this.travel(1, true) }); this.on('[data-back]', () => { this.close(); this.back() })
   }
+  /** The smith's cart at a shared gate: the same bench, but the server does the making. */
+  yard() {
+    const y = this.box.scrollTop, q = this.box.querySelector('.what')?.scrollTop ?? 0, held = (document.activeElement as HTMLElement | null)?.getAttributeNames().find(k => k.startsWith('data-'))
+    this.box.innerHTML = `<button class="x" aria-label="Close">Close</button><h2>The Smith's Cart</h2><p>Brannoch's nephew keeps it just inside the gate's light. What you make goes in your pack.</p>${this.bench()}`; this.paint()
+    this.on('.x', () => this.close()); this.on('[data-mk]', b => { this.make.name = b.dataset.mk!; this.yard() }); this.on('[data-st]', b => { this.make.stone = b.dataset.st as Stone; this.yard() }); this.on('[data-fine]', () => { this.make.fine = !this.make.fine; this.yard() })
+    this.on('[data-craft]', b => { (b as HTMLButtonElement).disabled = true; this.act({ do: 'craft', id: this.make.name, stone: this.make.stone || null, fine: this.make.fine }) })
+    this.box.scrollTop = y; const w = this.box.querySelector('.what'); if (w) w.scrollTop = q; if (held) this.box.querySelector<HTMLElement>(held === 'data-mk' ? `[data-mk="${this.make.name}"]` : held === 'data-st' ? `[data-st="${this.make.stone}"]` : `[${held}]`)?.focus({ preventScroll: true })
+  }
   private make = { name: '', stone: '' as Stone | '', fine: false }
   /** Brannoch's bench: pick a thing, pick what goes into it, see what it costs. */
   private bench(): string {
     const p = this.me.p, all = craftable(p), k = this.make, b = all.find(q => q.name === k.name) ?? all[0]!; k.name = b.name
-    const cost = craftCost(b, k.stone || null, k.fine), ok = canCraft(p, cost), stat = (s: Stone) => STAT_LABEL[stoneStat(b.slot, s)].replace(/^% /, '')
+    const cost = craftCost(b, k.stone || null, k.fine), deep = !!this.world.depth, bag = deep ? this.me.pack : p.stash, most = deep ? PACK_MAX : STASH_MAX, ok = canCraft(p, cost, bag, most), stat = (s: Stone) => STAT_LABEL[stoneStat(b.slot, s)].replace(/^% /, '')
     return `<h3>Make something new</h3>${matList(p.mats)}<div class="bench"><div class="what">${all.map(q => `<button data-mk="${q.name}" class="${q === b ? 'on' : ''}" aria-pressed="${q === b}">${art(q.name, 1, 40, 40)}<span>${q.name}<small>${SLOT_NAME[q.slot]}</small></span></button>`).join('')}</div>
       <div class="how"><b>${b.name}</b><p class="note">Item level ${Math.max(1, p.deepest * 2 - 1)}, Tempered at least. Go deeper in the shaft and he can make better.</p><div class="set"><button data-st="" class="${k.stone ? '' : 'on'}" aria-pressed="${!k.stone}">No stone</button>${STONES.map(s => `<button data-st="${s}" class="${k.stone === s ? 'on' : ''}" aria-pressed="${k.stone === s}" style="--m:${MATS[s].colour}">${MATS[s].name}<small>sure of ${stat(s)}</small></button>`).join('')}</div><button data-fine class="${k.fine ? 'on' : ''}" aria-pressed="${k.fine}">Work in three Relic Shards <small>Storied at least</small></button>
-      <p class="cost">${MAT_IDS.filter(m => cost[m]).map(m => `<span class="${(p.mats[m] ?? 0) < cost[m]! ? 'short' : ''}" style="--m:${MATS[m].colour}">${cost[m]} ${MATS[m].name}</span>`).join('')}</p><button class="main" data-craft ${ok ? '' : 'disabled'}>${p.stash.length >= STASH_MAX ? 'The vault is full' : ok ? 'Make it' : 'Not enough material'}</button></div></div>`
+      <p class="cost">${MAT_IDS.filter(m => cost[m]).map(m => `<span class="${(p.mats[m] ?? 0) < cost[m]! ? 'short' : ''}" style="--m:${MATS[m].colour}">${cost[m]} ${MATS[m].name}</span>`).join('')}</p><button class="main" data-craft ${ok ? '' : 'disabled'}>${bag.length >= most ? deep ? 'Your pack is full' : 'The vault is full' : ok ? 'Make it' : 'Not enough material'}</button></div></div>`
   }
   /** The conversation with someone who is held below. `done` is set once it is settled. */
   debtor(done: 'freed' | 'taken' | null) {

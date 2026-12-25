@@ -28,7 +28,7 @@ export interface Player {
   /** In the air, on the way to a landing. */ air: { t: number; total: number; sx: number; sy: number; x: number; y: number; skill: Skill } | null
   /** Leaping between enemies: strikes left, time to the next. */ blitz: { left: number; next: number; skill: Skill; hits: Record<number, number> } | null
 }
-export interface Enemy {
+export interface Enemy { /** Life before a crowd raised it. */ base?: number;
   id: number; kind: EnemyId; level: number; overdue: boolean; x: number; y: number; hp: number; maxHp: number; dmg: number; r: number; speed: number
   state: 'idle' | 'chase' | 'windup' | 'charge' | 'hold' | 'recover'; t: number; /** Held attacks: time to the next pulse, and how far each beam reaches. */ pulse: number; reach: number[]; /** Set if this is the one that took your things. */ title: string; /** Full length of the current windup. */ wind: number; /** Split off or summoned: smaller, no loot. */ minion: boolean; /** Gold it has taken. */ loot: number; /** Comes for you from anywhere on the floor. */ hunting: boolean; cd: number; atk: number; dx: number; dy: number
   stun: number; slow: number; hexes: Hex[]; flash: number; moving: boolean; hit: Set<string>; warned: boolean
@@ -59,7 +59,9 @@ export type GameEvent = { by?: string } & (
   | { t: 'home'; who: string; items: number; gold: number; mats: number; /** Left on foot, so no gate stays open. */ walked?: boolean } | { t: 'descend' } | { t: 'debtor'; id: DebtorId } | { t: 'beam'; x: number; y: number } | { t: 'returned'; name: string } | { t: 'pickup'; item: Item | null } | { t: 'swing' })
 
 export interface World { seed: number; depth: number; map: GameMap; rng: Rng; time: number; players: Record<string, Player>; enemies: Enemy[]; shots: Shot[]; zones: Zone[]; bursts: Burst[]; waves: Wave[]; hazards: Hazard[]; drops: Drop[]; events: GameEvent[]; nextId: number; /** Online: creatures left on the whole floor, not only those near you. */ left?: number
-  /** How many creatures the floor began with. They hold ids 1 to this. */ born: number; /** Who is being held here. */ debtor: DebtorId | null; /** Open country. `depth` is then how hard its far edge is. */ wild?: boolean; lodes: Lode[] }
+  /** How many creatures the floor began with. They hold ids 1 to this. */ born: number; /** Who is being held here. */ debtor: DebtorId | null; /** Open country. `depth` is then how hard its far edge is. */ wild?: boolean; lodes: Lode[]; /** Several people live in this one, on a server: it grows back, and nobody can take it home with them. */ shared?: boolean; camps?: Camp[] }
+/** Creatures that belong together, and how long they have all been gone. */
+export interface Camp { x: number; y: number; ids: number[]; gone: number; rest: number; settle: () => number[] }
 
 export function makePlayer(id: string, p: Profile): Player {
   const s = derive(p)
@@ -99,8 +101,28 @@ export function makeWorld(depth: number, seed: number, players: Player[], wild =
 /** Everything that lives out there. The further from the gate, the worse it gets. */
 function settleWild(w: World): void {
   const swarm = WILD.filter(k => ENEMIES[k].swarm), rest = WILD.filter(k => !ENEMIES[k].swarm).flatMap(k => Array<EnemyId>(ENEMIES[k].weight).fill(k)), levelAt = (x: number) => Math.round(1 + (wildDepth(w.depth, outAt(x)) - 1) * 2)
-  for (const pack of w.map.packs) { const lead = pick(w.rng, rest), second = pick(w.rng, rest), crowd = pick(w.rng, swarm), leaders = 1 + (outAt(pack.x) > .4 ? 1 : 0) + (outAt(pack.x) > .75 ? 1 : 0); pack.spots.forEach(([x, y], i) => spawn(w, i < leaders ? (i % 2 ? second : lead) : crowd, x, y, levelAt(pack.x) + int(w.rng, 0, 1), false)) }
-  spawn(w, WILD_BOSS, w.map.cell[0], w.map.cell[1], Math.max(8, w.depth * 2), false); w.born = w.nextId - 1
+  const camp = (x: number, y: number, rest: number, settle: () => number[]) => w.camps!.push({ x, y, ids: settle(), gone: 0, rest, settle }); w.camps = []
+  for (const pack of w.map.packs) camp(pack.x, pack.y, 180, () => { const lead = pick(w.rng, rest), second = pick(w.rng, rest), crowd = pick(w.rng, swarm), leaders = 1 + (outAt(pack.x) > .4 ? 1 : 0) + (outAt(pack.x) > .75 ? 1 : 0); return pack.spots.map(([x, y], i) => spawn(w, i < leaders ? (i % 2 ? second : lead) : crowd, x, y, levelAt(pack.x) + int(w.rng, 0, 1), false).id) })
+  camp(w.map.cell[0], w.map.cell[1], 600, () => [spawn(w, WILD_BOSS, w.map.cell[0], w.map.cell[1], Math.max(8, w.depth * 2), false).id]); w.born = w.nextId - 1
+}
+/** Out of everyone's sight, so nothing appears or changes in front of them. */
+const unseen = (w: World, x: number, y: number) => Object.values(w.players).every(p => Math.hypot(p.x - x, p.y - y) > 27)
+/** One second passing on a shared Reach: what was killed or dug out comes back, once nobody is there to see it. */
+export function regrow(w: World, idle: Map<number, number>): void {
+  const alive = new Set(w.enemies.map(e => e.id))
+  for (const c of w.camps ?? []) {
+    if (c.ids.some(id => alive.has(id))) { c.gone = 0; continue }
+    if (++c.gone >= c.rest && unseen(w, c.x, c.y)) { c.gone = 0; c.ids = c.settle() }
+  }
+  for (const o of w.lodes) {
+    if (o.left > 0) { idle.delete(o.id); continue }
+    const t = (idle.get(o.id) ?? 0) + 1; idle.set(o.id, t); if (t >= 240 && unseen(w, o.x, o.y)) { o.left = w.map.lodes!.find(q => q.id === o.id)!.left; idle.delete(o.id) }
+  }
+}
+/** More people, tougher creatures: each one after the first adds 60% to their life. Only those nobody has met yet. */
+export function toughen(w: World, people: number): void {
+  const k = 1 + .6 * (Math.max(1, people) - 1)
+  for (const e of w.enemies) { if (e.hp < e.maxHp || e.warned || !unseen(w, e.x, e.y)) continue; const base = e.base ??= e.maxHp; e.hp = e.maxHp = Math.round(base * k) }
 }
 /** Put a player at the start of a floor, ready to move. */
 export function arrive(w: World, pl: Player, i = 0): void {
@@ -297,6 +319,8 @@ export function die(w: World, pl: Player, by: string, overdue: boolean): void {
   refresh(pl)
   w.events.push({ t: 'dead', who: pl.id, overdue, lost, gold, mats, by })
 }
+/** Handing over what was gathered at a shared gate. The pack stays on your back: there is no vault out there. */
+export function unload(pl: Player): { items: number; gold: number; mats: number } { const pack = pl.pack; pl.pack = []; const out = bankHaul(pl); pl.pack = pack; return out }
 export function bankHaul(pl: Player): { items: number; gold: number; mats: number } {
   let mats = 0; for (const k of MAT_IDS) { const n = pl.sack[k] ?? 0; if (n) { pl.p.mats[k] = (pl.p.mats[k] ?? 0) + n; mats += n } } pl.sack = {}; pl.dig = null
   const room = Math.max(0, STASH_MAX - pl.p.stash.length)
@@ -562,7 +586,7 @@ export function step(w: World, inputs: Record<string, Input>, dt: number): void 
       if (inp.interact) {
         const at = reachable(w, pl), boss = w.enemies.find(e => ENEMIES[e.kind].boss)
         if (at?.kind === 'item') take(w, pl, at.drop); else if (at?.kind === 'debtor') w.events.push({ t: 'debtor', id: at.id }); else if (at?.kind === 'lode') { if (pl.dig?.id !== at.lode.id) pl.dig = { id: at.lode.id, t: 0 } }
-        else if (at && w.wild) w.events.push({ t: 'home', who: pl.id, walked: true, ...bankHaul(pl) })
+        else if (at && w.wild) w.events.push({ t: 'home', who: pl.id, walked: true, ...(w.shared ? unload(pl) : bankHaul(pl)) })
         else if (at) w.events.push(boss ? { t: 'say', who: pl.id, text: `${ENEMIES[boss.kind].name} holds the stairs.`, tone: 'bad' } : { t: 'descend' })
       }
       if (pl.dig) mine(w, pl, inp, dt)

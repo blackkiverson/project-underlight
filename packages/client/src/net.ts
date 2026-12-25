@@ -6,12 +6,15 @@ import type { Act, Down, GameEvent, Input, Packed, Person, Player, Profile, Snap
 /** A pretend distance to the server, there and back, in milliseconds. */
 export interface Lag { name: string; rtt: number; jitter: number; /** Chance of a message being held up. */ stall: number }
 export const LAGS: Lag[] = [{ name: 'None, as it is', rtt: 0, jitter: 0, stall: 0 }, { name: 'UK to London', rtt: 25, jitter: 5, stall: 0 }, { name: 'Nigeria to London', rtt: 120, jitter: 15, stall: .002 }, { name: 'Weak mobile signal', rtt: 200, jitter: 60, stall: .01 }]
-/** The server only runs on this computer for now, so the public game does not offer it. */
-export const ONLINE = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+const SERVER = import.meta.env.VITE_GAME_SERVER as string | undefined
+/** Playing on the computer the game is being made on. */
+export const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+/** The public game only offers this once it has been given a server. */
+export const ONLINE = LOCAL || !!SERVER
 
 type Live = Record<string, unknown> & { x?: number; y?: number }
 interface Track { o: Record<string, unknown>; q: { t: number; v: Live }[]; end: number }
-const DT = 1 / 60, FALLING = new Set(['t', 'life', 'delay']), SERVERS = ['hp', 'barrier', 'blood', 'drain'] as const
+const DT = 1 / 60, FALLING = new Set(['t', 'life', 'delay']), SERVERS = ['hp', 'barrier', 'blood', 'drain', 'sack', 'dig'] as const
 const lerp = (a: number, b: number, u: number) => a + (b - a) * u
 /** One thing at one moment, between the two reports either side of it. */
 function between(a: Live, b: Live, u: number): Live {
@@ -28,13 +31,13 @@ export class Net {
   private ghost!: World; private seq = 0; private pending: { n: number; i: Input }[] = []; private out: Packed[] = []; private base: Person = {}
   private things = new Map<string, Track>(); private others = new Map<string, Track & { pl: Player; ox?: number; oy?: number }>(); private events: { t: number; e: GameEvent }[] = []
   private newest = 0; private offsets: number[] = []; private slip = 0; private slack = 60; private ox = 0; private oy = 0; private bytes = 0; private timer = 0; private lastIn = 0; private lastOut = 0; private told = false; private line = { lastIn: [] as (() => void)[], lastOut: [] as (() => void)[] }
-  constructor(lag: Lag, url = `ws://localhost:${NET_PORT}`) { this.lag = lag; this.url = url }
+  constructor(lag: Lag, url: string = SERVER ?? `ws://localhost:${NET_PORT}`) { this.lag = lag; this.url = url }
 
   /** Open a room, or join one. Resolves to an error in plain words, or null once you are in. */
-  join(p: Profile, code: string, depth: number): Promise<string | null> {
+  join(p: Profile, code: string, depth: number, wild = false): Promise<string | null> {
     return new Promise(ok => {
       let settled = false; const end = (why: string | null) => { if (!settled) { settled = true; ok(why); if (why) this.close() } }
-      this.connect(() => this.send({ k: 'join', code, depth, p }), m => { if (m.k === 'e') end(m.why); if (m.k === 'f') end(null) }, () => end('The game server is not running. Start it with "npm run online" in the project folder.'))
+      this.connect(() => this.send({ k: 'join', code, depth, wild, p }), m => { if (m.k === 'e') end(m.why); if (m.k === 'f') end(null) }, () => end(SERVER ? 'The game server did not answer. It may be waking up, so try again in a moment.' : 'The game server is not running. Start it with "npm run online" in the project folder.'))
     })
   }
   private connect(hello: () => void, watch: (m: Down) => void, fail: () => void) {
@@ -62,9 +65,9 @@ export class Net {
     if (m.k === 'w') { this.away = false; this.left = 0; this.id = m.you; this.token = m.token; this.code = m.code; if (!this.me) this.me = makePlayer(m.you, newProfile('bulwark', '')) }
     else if (m.k === 'f') {
       this.floor = m.f; this.things.clear(); this.others.clear(); this.pending = []; this.out = []; this.offsets = []; this.newest = 0; this.ox = this.oy = 0; this.base = {}; this.told = false
-      const same = this.world && this.world.seed === m.seed && this.world.depth === m.depth
-      if (!same) { this.world = makeWorld(m.depth, m.seed, []); if (floorSum(this.world) !== m.sum) { this.close(); this.onEnd('This game is a different version from the server. Refresh the page.'); return } }
-      this.world.enemies = []; this.world.players = {}; this.ghost = { ...this.world, players: {}, enemies: [], shots: [], zones: [], bursts: [], waves: [], hazards: [], drops: [], events: [], debtor: null }
+      const same = this.world && this.world.seed === m.seed && this.world.depth === m.depth && !!this.world.wild === m.wild
+      if (!same) { this.world = makeWorld(m.depth, m.seed, [], m.wild); this.world.shared = true; if (floorSum(this.world) !== m.sum) { this.close(); this.onEnd('This game is a different version from the server. Refresh the page.'); return } }
+      this.world.enemies = []; this.world.players = {}; this.ghost = { ...this.world, players: {}, enemies: [], shots: [], zones: [], bursts: [], waves: [], hazards: [], drops: [], events: [], debtor: null, lodes: [], camps: [] }
       arrive(this.ghost, this.me)
     } else if (m.k === 'p') {
       if (m.mine) { Object.assign(this.me.p, m.p); refresh(this.me); this.me.s.maxHp = m.maxHp; if (!this.told) { this.told = true; this.onFloor(this.world) } this.onProfile() }
@@ -84,7 +87,7 @@ export class Net {
       for (const id of m.gone?.[kind] ?? []) { const k = this.things.get(kind + id); if (k) k.end = t }
     }
     for (const [id, v] of Object.entries(m.they ?? {})) { const k = this.others.get(id); if (k) note(k, { ...k.q.at(-1)?.v, ...v } as Live) }
-    this.world.left = m.left; this.world.debtor = m.debtor; this.people = this.others.size + 1
+    this.world.left = m.left; this.world.debtor = m.debtor; for (const [id, left] of m.lodes ?? []) { const o = this.world.lodes.find(q => q.id === id); if (o) o.left = left } this.people = this.others.size + 1
     for (const e of m.ev ?? []) this.events.push({ t: (e.t === 'boom' || e.t === 'fx' || e.t === 'beam' || e.t === 'rift') && e.by !== this.id ? t : 0, e })
     this.correct(m)
   }
@@ -97,7 +100,7 @@ export class Net {
   }
   /** One step of your own character alone in an empty copy of the floor. What only the server can know is left alone. */
   private imagine(i: Input): GameEvent[] {
-    const g = this.ghost, me = this.me, keep = SERVERS.map(k => me[k]); g.players = { [this.id]: me }; step(g, { [this.id]: i }, DT)
+    const g = this.ghost, me = this.me, keep = SERVERS.map(k => me[k]); g.players = { [this.id]: me }; step(g, { [this.id]: { ...i, interact: false } }, DT)
     SERVERS.forEach((k, n) => { (me as unknown as Record<string, unknown>)[k] = keep[n] }); me.dead = false
     const ev = g.events; g.events = []; g.shots = []; g.zones = []; g.bursts = []; g.waves = []; return ev
   }

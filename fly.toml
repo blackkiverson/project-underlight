@@ -1,0 +1,27 @@
+# One small machine in London. Rooms live in its memory, so there must never be two:
+# deploy with `fly deploy --ha=false`.
+app = "project-underlight"
+primary_region = "lhr"
+kill_signal = "SIGTERM"
+
+[env]
+  HOST = "0.0.0.0"
+  PORT = "8080"
+  ORIGINS = "https://blackkiverson.github.io"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # sleeps when nobody is connected and wakes for the next visitor
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 100
+    hard_limit = 130
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

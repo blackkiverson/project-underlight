@@ -1,0 +1,6 @@
+*
+!package.json
+!package-lock.json
+!packages/*/package.json
+!packages/shared/src
+!packages/server/src

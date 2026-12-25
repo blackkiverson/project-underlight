@@ -70,18 +70,18 @@ const touch = new Touch(cv, () => CLASSES[me.p.cls].skills, (x, y) => { if (ui.p
 ui.touch = view.touch = touch.on; view.size()
 ui.world = world; ui.me = me
 /** Join a shared floor with a copy of a character. Nothing that happens there is saved. */
-const together = async (p: Profile, code: string, depth: number, lag: Lag): Promise<string | null> => {
+const together = async (p: Profile, code: string, depth: number, lag: Lag, wild = false): Promise<string | null> => {
   const n = new Net(lag)
-  n.onFloor = w => { net = n; ME = n.id; me = n.me; me.filter = prefs.names; live = true; gate = null; ui.solo = false; ui.act = act; const first = ui.panel === 'title'; enter(w); if (ui.panel === 'dead' || first) ui.open('none'); if (first) ui.say(`Room ${n.code}. Others can join with that code.`, 'good'); else ui.say(`Floor ${w.depth}.`) }
-  n.onProfile = () => { if (net === n && ui.panel === 'gear') ui.open('gear') }
+  n.onFloor = w => { net = n; ME = n.id; me = n.me; me.filter = prefs.names; live = true; gate = null; ui.solo = false; ui.act = act; const first = ui.panel === 'title'; enter(w); if (ui.panel === 'dead' || first) ui.open('none'); if (first) ui.say(`Room ${n.code}. Others can join with that code.`, 'good'); else ui.say(w.wild ? 'Back at the gate.' : `Floor ${w.depth}.`) }
+  n.onProfile = () => { if (net === n && ui.panel === 'gear') ui.open('gear'); if (net === n && ui.panel === 'yard') ui.yard() }
   n.onEnd = why => { if (net === n) { ui.leave(); ui.say(why, 'bad') } }
-  return n.join(p, code, depth)
+  return n.join(p, code, depth, wild)
 }
 /** Menu orders go to the server. Anything that only touches your own things is shown at once. */
-const act = (a: Act): boolean => { if (!net || me.dead) return false; if (a.do === 'settle' && a.free && !canFree(me, a.id)) return false; const ok = a.do === 'settle' || perform(world, me, a); if (ok) net.act(a); return ok }
+const act = (a: Act): boolean => { if (!net || me.dead) return false; if (a.do === 'settle' && a.free && !canFree(me, a.id)) return false; const ok = a.do === 'settle' || a.do === 'craft' || perform(world, me, a); if (ok) net.act(a); return ok }
 const alone = ui.act
 /** The front of the game, before a character is chosen and after leaving one. */
-const front = () => { const wide = () => { if (touch.on) void fill(); hold() }; title(ui, { begin: (c, n) => { wide(); begin(newProfile(c, n)) }, resume: s => { wide(); begin(s.p, s.run) }, together: (p, code, depth, lag) => { wide(); return together(p, code, depth, lag) } }) }
+const front = () => { const wide = () => { if (touch.on) void fill(); hold() }; title(ui, { begin: (c, n) => { wide(); begin(newProfile(c, n)) }, resume: s => { wide(); begin(s.p, s.run) }, together: (p, code, depth, lag, wild) => { wide(); return together(p, code, depth, lag, wild) } }) }
 /** A character arriving in the link. It is only offered, never added without a yes. */
 const arrive = async () => {
   if (location.hash.startsWith('#r=') && !live) { const code = location.hash.slice(3, 11); history.replaceState(null, '', location.pathname + location.search); invited(ui, code); return }
@@ -137,7 +137,7 @@ function prompt(): string {
   if (atGate()) return gate!.world.wild ? 'Go back to the Reach' : `Go back to floor ${gate!.world.depth}`
   if (atEast()) return 'Leave by the East Gate'
   if (at?.kind === 'lode') return me.dig ? '' : `Dig the ${MATS[at.lode.kind].source}`
-  if (world.wild) return atExit() ? 'Go home to Lanternreach' : ''
+  if (world.wild) return atExit() ? net ? 'Unload at the smith\'s cart' : 'Go home to Lanternreach' : ''
   if (at?.kind === 'debtor') return `Speak to ${DEBTORS.find(d => d.id === at.id)!.name}`
   return atExit() ? (world.depth ? `Descend to floor ${world.depth + 1}` : 'Go down the shaft') : ''
 }
@@ -202,6 +202,7 @@ function frame(now: number) {
     else if (e.t === 'level') { ui.say(`Level ${me.p.level}. A point for the web.`, 'good'); save() }
     else if (e.t === 'overdue') ui.say(`Overdue ${e.name}. Run, or risk everything.`, 'dread')
     else if (e.t === 'pickup') { save(); if (e.item) ui.say(e.item.name, e.item.rarity > 1 ? 'good' : 'plain') }
+    else if (e.t === 'home' && net) { ui.open('yard'); if (e.mats || e.gold) ui.say(`Unloaded ${e.mats} material${e.mats === 1 ? '' : 's'}${e.gold ? ` and ${e.gold} gold` : ''}.`, 'good') }
     else if (e.t === 'home') { gate = e.walked ? null : { world, seed, x: me.x, y: me.y, burden: false, spared: me.spared }; revive(me); go(0); ui.open('none'); if (me.pack.length) ui.say(`The vault is full. You are still carrying ${me.pack.length}.`, 'bad'); ui.say(`${e.walked ? 'Home.' : 'Your gate is open.'} Banked ${e.items} item${e.items === 1 ? '' : 's'}, ${e.gold} gold${e.mats ? ` and ${e.mats} material${e.mats === 1 ? '' : 's'}` : ''}.`, 'good') }
     else if (e.t === 'debtor') { ui.held = e.id; ui.open('debtor') }
     else if (e.t === 'returned') ui.say(`${e.name} is dead. Your things are yours again.`, 'good')

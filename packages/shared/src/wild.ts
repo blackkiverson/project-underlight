@@ -83,12 +83,12 @@ export function craftCost(b: BaseItem, stone: Stone | null, fine: boolean): Mats
   if (stone) c[stone] = (c[stone] ?? 0) + 4; if (fine) c.relic = 3
   return c
 }
-export const canCraft = (p: Profile, c: Mats) => p.stash.length < STASH_MAX && MAT_IDS.every(k => (p.mats[k] ?? 0) >= (c[k] ?? 0))
-/** Make one. It goes straight to the vault. */
-export function craft(p: Profile, r: Rng, name: string, stone: Stone | null, fine: boolean): Item | null {
+export const canCraft = (p: Profile, c: Mats, bag: Item[] = p.stash, most = STASH_MAX) => bag.length < most && MAT_IDS.every(k => (p.mats[k] ?? 0) >= (c[k] ?? 0))
+/** Make one. It goes straight to the vault, unless another bag is given. */
+export function craft(p: Profile, r: Rng, name: string, stone: Stone | null, fine: boolean, bag: Item[] = p.stash, most = STASH_MAX): Item | null {
   const b = craftable(p).find(q => q.name === name); if (!b) return null
-  const cost = craftCost(b, stone, fine); if (!canCraft(p, cost)) return null
+  const cost = craftCost(b, stone, fine); if (!canCraft(p, cost, bag, most)) return null
   for (const k of MAT_IDS) if (cost[k]) p.mats[k] = p.mats[k]! - cost[k]!
   const it = rollItem(r, Math.max(1, p.deepest * 2 - 1), 40, fine ? 2 : 1, p.cls, b, stone ? stoneStat(b.slot, stone) : undefined)
-  p.stash.unshift(it); return it
+  bag.unshift(it); return it
 }
