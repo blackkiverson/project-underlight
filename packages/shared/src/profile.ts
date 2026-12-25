@@ -109,6 +109,7 @@ export function gainXp(p: Profile, xp: number): number {
 }
 
 export function canAllocate(p: Profile, id: string): boolean {
+  if (!Object.hasOwn(TREE, id)) return false // ids come from other people's computers
   const n = TREE[id]
   return !!n && p.points > 0 && !p.nodes.includes(id) && n.links.some(l => p.nodes.includes(l))
 }

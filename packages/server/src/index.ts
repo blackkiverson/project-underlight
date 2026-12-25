@@ -34,7 +34,9 @@ wss.on('connection', (ws: WebSocket, q: IncomingMessage) => {
   const trouble = (e: unknown) => { if (e instanceof Refusal) send({ k: 'e', why: e.message }); else { console.error((e as Error).message); send({ k: 'e', why: 'The account book could not be reached. Try again in a moment.' }) } }
   const refill = setInterval(() => { budget = Math.min(400, budget + 120) }, 1000)
   ws.on('error', () => { /* close follows */ })
-  ws.on('message', data => {
+  // nothing a player sends may stop the server for everyone else
+  ws.on('message', data => { try { heard(data) } catch (e) { console.error('a message could not be dealt with:', (e as Error).message) } })
+  const heard = (data: unknown) => {
     if (--budget < 0) { ws.close(1008, 'too many messages'); return }
     let m: Up; try { m = JSON.parse(String(data)) as Up } catch { return }
     if (!m || typeof m !== 'object') return
@@ -70,7 +72,7 @@ wss.on('connection', (ws: WebSocket, q: IncomingMessage) => {
     }
     if (!room || !seat) return
     if (m.k === 'i') room.input(seat, m.f, m.n, m.i, m.v); else if (m.k === 'act') room.act(seat, m.a); else if (m.k === 'rise') room.rise(seat); else if (m.k === 'bye') { room.quit(seat); seat = null }
-  })
+  }
   ws.on('close', () => { gone = true; clearInterval(refill); clearTimeout(idle); const left = (from.get(ip) ?? 1) - 1; if (left) from.set(ip, left); else from.delete(ip); if (room && seat && seat.send === send) room.drop(seat) })
 })
 
@@ -78,7 +80,7 @@ wss.on('connection', (ws: WebSocket, q: IncomingMessage) => {
 let due = performance.now(), busy = 0, ticks = 0
 const beat = () => {
   const now = performance.now(); if (now - due > 250) due = now
-  while (due <= now) { due += TICK; const t = performance.now(); for (const [code, r] of rooms) { r.step(); if (!r.seats.size) rooms.delete(code) } busy += performance.now() - t; ticks++ }
+  while (due <= now) { due += TICK; const t = performance.now(); for (const [code, r] of rooms) { try { r.step() } catch (e) { console.error(`room ${code} failed:`, (e as Error).message); try { r.empty() } catch { r.seats.clear() } } if (!r.seats.size) rooms.delete(code) } busy += performance.now() - t; ticks++ }
   setTimeout(beat, Math.max(1, due - performance.now()))
 }
 beat()
