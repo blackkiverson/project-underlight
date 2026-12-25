@@ -1,6 +1,6 @@
 // Playing on a server. Your own character moves at once and is corrected when the server disagrees;
 // everyone and everything else is shown a moment late, so it can move smoothly between updates.
-import { arrive, CLASSES, floorSum, foreseen, KINDS, makePlayer, makeWorld, NET_PORT, newProfile, openInput, sight, openLive, openThing, packInput, refresh, step, stranger, TICK } from '@underlight/shared'
+import { arrive, CLASSES, ownTown, floorSum, foreseen, KINDS, makePlayer, makeWorld, NET_PORT, newProfile, openInput, sight, openLive, openThing, packInput, refresh, step, stranger, TICK } from '@underlight/shared'
 import type { Act, Down, GameEvent, Input, Packed, Person, Player, Profile, Snapshot, ThingKind, Up, World } from '@underlight/shared'
 
 /** A pretend distance to the server, there and back, in milliseconds. */
@@ -74,9 +74,9 @@ export class Net {
       this.world.enemies = []; this.world.players = {}; this.ghost = { ...this.world, players: {}, enemies: [], shots: [], zones: [], bursts: [], waves: [], hazards: [], drops: [], events: [], debtor: null, lodes: [], camps: [] }
       arrive(this.ghost, this.me)
     } else if (m.k === 'p') {
-      if (m.mine) { Object.assign(this.me.p, m.p); refresh(this.me); this.me.s.maxHp = m.maxHp; if (!this.told) { this.told = true; this.onFloor(this.world) } this.onProfile() }
+      if (m.mine) { Object.assign(this.me.p, m.p); refresh(this.me); this.me.s.maxHp = m.maxHp; if (!this.told) { this.told = true; if (!this.world.depth) ownTown(this.world.map, this.me.p.folk); this.onFloor(this.world) } this.onProfile() }
       else { const o = this.others.get(m.id); if (o) { Object.assign(o.pl.p, m.p); refresh(o.pl); o.pl.s.maxHp = m.maxHp } else { const pl = makePlayer(m.id, stranger(m.p as Parameters<typeof stranger>[0])); pl.s.maxHp = m.maxHp; this.others.set(m.id, { o: {}, q: [], end: Infinity, pl }) } }
-    } else if (m.k === 'l') this.others.delete(m.id)
+    } else if (m.k === 't') { this.me.shelf = m.shelf; this.me.bank = m.bank; if (this.told) this.onProfile() } else if (m.k === 'l') this.others.delete(m.id)
     else if (m.k === 'pong') this.rtt = this.rtt ? lerp(this.rtt, performance.now() - m.c, .3) : performance.now() - m.c
     else if (m.k === 's') this.snapshot(m)
   }

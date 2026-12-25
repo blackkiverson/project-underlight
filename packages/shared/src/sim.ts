@@ -4,6 +4,7 @@ import { CLASSES, DEBTORS, DUNGEONS, dungeonOf, ENEMIES, GRUDGE_NAMES, MASTER, O
 import type { AttackKind, BuffId, DebtorId, Element, EnemyAttack, EnemyDef, EnemyId, Skill, SkyStyle, Slot } from './content.ts'
 import { baseOf, derive, gainXp, rnd, between, int, pick, rollItem, STASH_MAX, xpFor } from './profile.ts'
 import type { Item, Profile, Rng, Stats } from './profile.ts'
+import type { Bank } from './bank.ts'
 import { flow, makeCity, makeDungeon, solidAt } from './map.ts'
 import type { GameMap } from './map.ts'
 import { makeWild, MAT_IDS, MATS, outAt, WILD, WILD_BOSS, wildDepth } from './wild.ts'
@@ -13,6 +14,7 @@ export interface Input { mx: number; my: number; ax: number; ay: number; use: [b
 export const noInput = (): Input => ({ mx: 0, my: 0, ax: 0, ay: 1, use: [false, false, false, false], dodge: false, block: false, recall: false, interact: false, take: 0 })
 
 export interface Player {
+  /** What Orr has out for you, and your strongbox at the bank. Only filled in where you can reach them. */ shelf: Item[] | null; bank: Bank | null
   id: string; p: Profile; s: Stats; x: number; y: number; fx: number; fy: number; hp: number; focus: number
   cds: number[]; buffs: Record<BuffId, number>; swing: number; swingSkill: number; aim: number; barrier: number; barrierT: number; combo: number;
   /** Held attacks: time held, next pulse, stored blood (0-100), enemies being drained, beam length. */
@@ -67,7 +69,7 @@ export function makePlayer(id: string, p: Profile): Player {
   const s = derive(p)
   return { id, p, s, x: 0, y: 0, fx: 0, fy: 1, hp: s.maxHp, focus: s.maxFocus, cds: [0, 0, 0, 0], buffs: { guard: 0, rage: 0, lucky: 0, parry: 0 }, swing: 0, swingSkill: 0, aim: 0, barrier: 0, barrierT: 0, combo: 0, channel: 0, pulse: 0, blood: 0, drain: [], beam: 0, wick: 1, gutter: 0, moving: false,
     dash: 0, dvx: 0, dvy: 0, dashSkill: null, dashHit: new Set(), iframes: 0, dodgeCd: 0, recall: 0, hurt: 0, dead: false, pack: [], purse: 0, sack: {}, dig: null, tile: -1, field: null, burden: false, filter: 0, spared: false, snared: 0,
-    comboT: 0, swingMax: .2, act: 'a', stam: 100, stamWait: 0, guardDown: 0, block: false, blockT: 0, lowered: 9, air: null, blitz: null }
+    comboT: 0, swingMax: .2, act: 'a', stam: 100, stamWait: 0, guardDown: 0, block: false, blockT: 0, lowered: 9, air: null, blitz: null, shelf: null, bank: null }
 }
 /** Stamina of the shield being carried, or 0 with no shield. Better shields hold longer. */
 export function stamMax(p: Profile): number { const o = p.gear.off; return o?.name.endsWith('Door Shield') ? 100 + o.rarity * 20 + o.forged * 8 : 0 }

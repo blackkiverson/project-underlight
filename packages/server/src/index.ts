@@ -24,14 +24,6 @@ const newCode = () => { for (;;) { const c = Array.from({ length: 4 }, () => LET
 // Accounts need somewhere to live. The public server has them only once it is given a database; at home a file will do.
 const { SUPABASE_URL, SUPABASE_SECRET_KEY } = process.env
 const accounts = SUPABASE_URL && SUPABASE_SECRET_KEY ? new Accounts(new SupabaseStore(SUPABASE_URL, SUPABASE_SECRET_KEY)) : HOST === 'localhost' ? new Accounts(new LocalStore(process.env.ACCOUNTS_FILE ?? new URL('../.data/accounts.json', import.meta.url).pathname)) : null
-/** Saves for one character go one after another, newest last, and are tried again if the database hiccups. */
-const saving = new Map<string, Promise<void>>()
-const write = (char: string, profile: unknown, done: boolean) => {
-  const p = structuredClone(profile), job = (saving.get(char) ?? Promise.resolve()).then(async () => {
-    for (let n = 0; ; n++) try { await accounts!.store.save(char, p); break } catch (e) { if (n >= 5) { console.error('could not save a character:', (e as Error).message); break } await new Promise(r => setTimeout(r, 300 * 2 ** n)) }
-    if (done) accounts!.playing.delete(char)
-  }); saving.set(char, job); void job.then(() => { if (saving.get(char) === job) saving.delete(char) })
-}
 const http = createServer((_, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(`Underlight server: ${rooms.size} rooms\n`) })
 const wss = new WebSocketServer({ server: http, maxPayload: 256 * 1024, perMessageDeflate: { threshold: 256, zlibDeflateOptions: { level: 1 } }, verifyClient: ({ origin }: { origin?: string }) => allowed(origin) })
 wss.on('connection', (ws: WebSocket, q: IncomingMessage) => {
@@ -63,11 +55,11 @@ wss.on('connection', (ws: WebSocket, q: IncomingMessage) => {
         if (!accounts) { send({ k: 'e', why: 'Accounts are not open yet.' }); return }
         busy = true; const { depth, wild } = m
         accounts.take(m.session, m.char).then(c => {
-          const old = rooms.get(code), back = (why: string) => { accounts.playing.delete(c.id); send({ k: 'e', why }) }
-          if (gone) { accounts.playing.delete(c.id); return } if (code && !old) { back('There is no room with that code.'); return } if (old && !old.kept) { back('That room is for copies of characters. Yours would not keep what they win there.'); return }
+          const old = rooms.get(code), back = (why: string) => { accounts.release(c.id); send({ k: 'e', why }) }
+          if (gone) { accounts.release(c.id); return } if (code && !old) { back('There is no room with that code.'); return } if (old && !old.kept) { back('That room is for copies of characters. Yours would not keep what they win there.'); return }
           // you can open what you have reached; a friend can take you further
           const top = Math.max(1, c.p.deepest), want = Math.floor(Number(depth)) || 0, made = old ?? new Room(newCode(), wild === true ? Math.min(want, Math.max(4, top)) : Math.min(want, top), Math.random, wild === true, true)
-          made.keep = (s, done) => write(s.char!, s.pl.p, done); seat = made.join(c.p, randomBytes(16).toString('hex'), send, c.id); if (!seat) { back('That room is full.'); return }
+          made.keep = (s, done) => accounts.save(s.char!, s.pl.p, done); seat = made.join(c.p, randomBytes(16).toString('hex'), send, c.id, c.bank); if (!seat) { back('That room is full.'); return }
           room = made; rooms.set(made.code, made)
         }, trouble).finally(() => { busy = false }); return
       }
@@ -94,4 +86,4 @@ if (process.env.STATS) setInterval(() => { console.log(`${rooms.size} rooms, ${(
 http.on('error', e => { console.error((e as NodeJS.ErrnoException).code === 'EADDRINUSE' ? `Port ${PORT} is already in use. The server may already be running.` : e); process.exit(1) })
 http.listen(PORT, HOST, () => console.log(`Underlight server ready on ${HOST}:${PORT}`))
 // Told to stop, for an update or because nobody is playing: say goodbye properly.
-for (const s of ['SIGTERM', 'SIGINT'] as const) process.on(s, () => { for (const r of rooms.values()) r.empty(); rooms.clear(); for (const c of wss.clients) c.close(1012, 'restarting'); http.close(); void Promise.race([Promise.all(saving.values()), new Promise(r => setTimeout(r, 8000))]).then(() => setTimeout(() => process.exit(0), 300)) })
+for (const s of ['SIGTERM', 'SIGINT'] as const) process.on(s, () => { for (const r of rooms.values()) r.empty(); rooms.clear(); for (const c of wss.clients) c.close(1012, 'restarting'); http.close(); void Promise.race([accounts?.settled(), new Promise(r => setTimeout(r, 8000))]).then(() => setTimeout(() => process.exit(0), 300)) })

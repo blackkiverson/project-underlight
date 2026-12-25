@@ -17,7 +17,7 @@ const brick: Tex = (u, v) => { const row = Math.floor(v / 4), x = u + (row % 2) 
 
 export function house(p: Prop): Solid {
   const W = p.w * T, D = p.h * T, a = p.a ?? 0, seed = Math.round(p.x * 7 + p.y * 13), ramp = ROOF[p.v % 4]!, wall = WALL[p.v % 4]!, rise = D * .36, mood = p.mood ?? 'lit', C = Math.abs(Math.cos(a)), S = Math.abs(Math.sin(a))
-  const m = new Model(Math.ceil((W + 26) * C + (D + 26) * S) + 12, Math.ceil((W + 26) * S + (D + 26) * C + (WALLH + rise + 26) * SZ) + 8, a); m.sy = 1; m.oy = Math.round(m.h - ((W + 26) * S + (D + 26) * C) / 2 - 3)
+  const m = new Model(Math.ceil((W + 26) * C + (D + 26) * S) + 12, Math.ceil((W + 26) * S + (D + 26) * C + (WALLH + rise + (p.hall ? 40 : 26)) * SZ) + 8, a); m.sy = 1; m.oy = Math.round(m.h - ((W + 26) * S + (D + 26) * C) / 2 - 3)
   const plaster = (u: number, v: number, k: number) => { const n = noise(u / 7 + k * 9, v / 6, seed); return v > WALLH - 7 ? wall[0]! : n > .7 ? wall[3]! : n > .3 ? wall[2]! : wall[1]! }
   const stone = (u: number, v: number) => { const row = Math.floor(v / 5), x = u + row * 4; return v % 5 < .9 || x % 9 < .9 ? '#3c3648' : ['#77707f', '#8c8590', '#a39b9f', '#68616f'][Math.floor(hash(Math.floor(x / 9), row, seed) * 4)]! }
   /** Plaster between timbers, on a stone foot. */
@@ -57,6 +57,17 @@ export function house(p: Prop): Solid {
   const pz = 29, pd = 13; m.panel([door - 14, D / 2, pz + 6], [28, 0, 0], [0, pd, -8], (u, v) => shingle(Math.floor(v / 6), v % 6, u, v / pd, .06, seed + 5, ramp), true, .05); for (const k of [-1, 1]) m.limb([door + k * 11.6, D / 2 + pd - 2, 0], [door + k * 11.6, D / 2 + pd - 2, pz - 2], 1.5, 1.5, WOOD[3]!)
   if (mood === 'lit') m.orb(door + 10, D / 2 + pd - 1, pz - 7, 2, '#ffdf8a')
   const [kf, ks] = stack(p); crateOf(m, kf, ks, WALLH + rise * .3, 13, 11, rise * .7 + 17, brick, '#2b2434'); m.box(kf, ks, WALLH + rise + 16, 15, 13, 3, '#8c8088'); m.lathe(kf, ks, WALLH + rise + 19, WALLH + rise + 23, () => 3.2, '#a8603f')
+  if (p.hall) { // three guilds, three banners on poles, and the bank's coin over its own window
+    const f = D / 2 + 9
+    for (const [x, col, dark] of [[-W * .47, '#f2b84b', '#c98a2c'], [-W * .17, '#74b58a', '#4a8a66'], [W * .45, '#b98ad6', '#8a5fae']] as const) {
+      m.limb([x, f, 0], [x, f, 64], 1.7, 1.4, WOOD[3]!); m.ball(x, f, 66, 2.6, 2.6, 2.6, '#ffe08a', .2); m.limb([x - 9, f + 1, 60], [x + 9, f + 1, 60], 1.2, 1.2, '#c9a04a')
+      m.panel([x - 8, f + 2, 24], [16, 0, 0], [0, 0, 36], (u, v) => v < 6 - Math.abs(u - 8) * .75 ? null : u < 1.6 || u > 14.4 || v > 33.6 ? '#f1dfa8' : Math.hypot(u - 8, v - 21) < 4.2 ? '#f7ecc8' : u > 11 ? dark : col, true, .04)
+    }
+    const b = -W * .32; m.limb([b, f, 0], [b, f, 34], 1.5, 1.5, WOOD[3]!); m.panel([b - 11, f + 2, 24], [22, 0, 0], [0, 0, 16], (u, v) => u < 1.4 || u > 20.6 || v < 1.4 || v > 14.6 ? '#c9a04a' : Math.hypot(u - 11, v - 8) < 5.4 ? (Math.hypot(u - 11, v - 8) < 3.4 && Math.abs(u - 11) > 1 ? '#f0c94f' : '#ffe9a0') : '#3a2a35', true, .02)
+    // a lantern room on the ridge
+    const z = WALLH + rise; m.box(0, 0, z - 4, 24, 20, 22, '#b99c7c'); m.panel([-9, 10.6, z + 3], [18, 0, 0], [0, 0, 11], u => u % 6 < 1.2 ? WOOD[1]! : '#ffe7a0', true, 0, true)
+    for (const e of [-1, 1]) m.panel([-15, 0, z + 34], [30, 0, 0], [0, e * 15, -17], (u, v) => shingle(Math.floor(v / 5), v % 5, u, v / 22, .04, seed + 9, ramp), e < 0, .05); m.ball(0, 0, z + 36, 2.4, 2.4, 2.4, '#ffe08a', .3)
+  }
   return m.done('#171528', 5)
 }
 const stack = (p: Prop): [number, number] => [p.w * T * (p.v % 2 ? .26 : -.26), -p.h * T * .16]

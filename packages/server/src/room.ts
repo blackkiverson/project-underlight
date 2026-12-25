@@ -1,6 +1,6 @@
 // One shared floor and the people on it. Knows nothing about sockets, so tests can drive it directly.
-import { arrive, bankHaul, cleanAct, cleanProfile, concerns, floorSum, makePlayer, makeWorld, noInput, openInput, perform, publicly, regrow, retrain, revive, SNAP, step, temper, Teller, tidyEvent } from '@underlight/shared'
-import type { Down, GameEvent, Input, Player, Snapshot, World } from '@underlight/shared'
+import { arrive, bankHaul, cleanAct, cleanProfile, concerns, floorSum, makePlayer, makeWorld, noInput, openInput, perform, publicly, regrow, restock, retrain, revive, shelfRng, SNAP, step, temper, Teller, tidyEvent } from '@underlight/shared'
+import type { Bank, Down, GameEvent, Input, Player, Snapshot, World } from '@underlight/shared'
 
 export const SEATS = 4, WILD_SEATS = 8, AWAY = 20 * 60, BUFFER = 3, BACKLOG = 8, /** How long somebody who quits in a fight stays in it. */ LINGER = 10 * 60, /** How far back an attack may be judged, in ticks. */ REWIND = 27
 interface Queued { n: number; i: Input; /** What the player was looking at. */ v: number }
@@ -9,7 +9,7 @@ const fold = (a: Queued, b: Queued): Queued => ({ n: b.n, v: b.v, i: { ...b.i, u
 export interface Seat {
   id: string; token: string; pl: Player; tell: Teller; send: ((m: Down) => void) | null
   /** Inputs waiting their turn, the last one used, and how long it has been repeated for. */ queue: Queued[]; last: Input; idle: number; /** Moments the server filled in by repeating your last input. */ owed: number; /** Shortest the queue has been lately, and for how long that was watched. */ low: number; watch: number; ready: boolean; ack: number
-  /** The saved character this is, if it is one that keeps what it wins. */ char?: string; /** Ticks since the connection dropped. */ away: number; /** How old the picture on their screen is, in ticks. */ behind: number
+  /** What they were last told is on the shelf and in the bank. */ till: string; /** The saved character this is, if it is one that keeps what it wins. */ char?: string; /** Ticks since the connection dropped. */ away: number; /** How old the picture on their screen is, in ticks. */ behind: number
 }
 const say = (who: string, text: string, tone: 'plain' | 'good' | 'bad' = 'plain'): GameEvent => ({ t: 'say', who, text, tone })
 
@@ -21,9 +21,10 @@ export class Room {
   private seed() { return (this.rand() * 2 ** 31) | 0 }
 
   /** Take a seat with a copy of a character. Null if the room is full or the character makes no sense. */
-  join(raw: unknown, token: string, send: Seat['send'], char?: string): Seat | null {
+  join(raw: unknown, token: string, send: Seat['send'], char?: string, bank: Bank | null = null): Seat | null {
     const p = cleanProfile(raw); if (!p || this.kept !== !!char || this.seats.size >= this.most) return null
-    retrain(p); const pl = makePlayer(`p${this.next++}`, p), seat: Seat = { id: pl.id, token, pl, tell: new Teller(), send, queue: [], ...(char ? { char } : {}), last: noInput(), idle: 0, owed: 0, low: 99, watch: 0, ready: false, ack: 0, away: 0, behind: 0 }
+    retrain(p); const pl = makePlayer(`p${this.next++}`, p), seat: Seat = { id: pl.id, token, pl, tell: new Teller(), send, queue: [], ...(char ? { char } : {}), last: noInput(), idle: 0, owed: 0, low: 99, watch: 0, ready: false, ack: 0, away: 0, behind: 0, till: '' }
+    if (this.kept && !this.world.depth) { pl.bank = bank; pl.shelf = restock(p, shelfRng(p, Date.now())) }
     this.seats.set(seat.id, seat); arrive(this.world, pl, this.seats.size - 1); temper(this.world, this.folk(), this.seats.size === 1); this.greet(seat); this.all(this.world.depth ? `${p.name} is here. The dark has noticed.` : `${p.name} is here.`, seat.id); return seat
   }
   /** Pick up where a dropped connection left off. */
@@ -31,7 +32,7 @@ export class Room {
     const seat = [...this.seats.values()].find(s => s.token === token); if (!seat) return null
     seat.send = send; seat.away = 0; this.greet(seat); return seat
   }
-  private greet(s: Seat) { s.tell.reset(); s.queue = []; s.ready = false; s.send?.({ k: 'w', you: s.id, token: s.token, code: this.code }); this.show(s) }
+  private greet(s: Seat) { s.tell.reset(); s.till = ''; s.queue = []; s.ready = false; s.send?.({ k: 'w', you: s.id, token: s.token, code: this.code }); this.show(s) }
   private show(s: Seat) { s.tell.reset(); s.queue = []; s.ready = false; s.last = noInput(); s.send?.({ k: 'f', f: this.floor, depth: this.world.depth, seed: this.world.seed, sum: floorSum(this.world), wild: !!this.world.wild }) }
   drop(s: Seat) { s.send = null; s.queue = []; s.last = noInput() }
   /** Something is after them, or they are on the ground. */
@@ -59,7 +60,7 @@ export class Room {
     if (floor !== this.floor || !Array.isArray(list) || typeof n !== 'number' || !Number.isSafeInteger(n)) return
     list.slice(0, 12).forEach((v, k) => { const at = n + k; if (at > (s.queue.at(-1)?.n ?? s.ack) && s.queue.length < 60) s.queue.push({ n: at, i: openInput(v), v: typeof view === 'number' && Number.isFinite(view) ? view - (list.length - 1 - k) : this.tick }) })
   }
-  act(s: Seat, raw: unknown) { const a = cleanAct(raw); if (a && !s.pl.dead) perform(this.world, s.pl, a); s.tell.forget(`p.${s.id}`); s.tell.forget(`w.${s.id}.pack`) }
+  act(s: Seat, raw: unknown) { const a = cleanAct(raw); const rev = s.pl.bank?.rev; if (a && !s.pl.dead) perform(this.world, s.pl, a); s.till = ''; if (s.pl.bank?.rev !== rev) this.keep(s, false); s.tell.forget(`p.${s.id}`); s.tell.forget(`w.${s.id}.pack`) }
   rise(s: Seat) { if (!s.pl.dead) return; revive(s.pl); arrive(this.world, s.pl, [...this.seats.keys()].indexOf(s.id)) }
 
   /** The next input for this player. One a tick, whatever they send, so nobody can run faster than the game. */
@@ -104,6 +105,7 @@ export class Room {
     for (const s of this.seats.values()) {
       if (!s.send) continue
       for (const o of this.seats.values()) { const mine = o === s, p = s.tell.profile(mine ? { ...o.pl.p, maxHp: o.pl.s.maxHp } : { ...publicly(o.pl.p), maxHp: o.pl.s.maxHp }, o.id); if (p) { const { maxHp, ...rest } = p; void maxHp; s.send({ k: 'p', id: o.id, mine, maxHp: o.pl.s.maxHp, p: rest }) } }
+      const { bank, shelf } = s.pl, till = bank ? `${bank.rev}.${shelf?.length}` : ''; if (till !== s.till) { s.till = till; s.send({ k: 't', shelf, bank }) }
       const m: Snapshot = { k: 's', n: this.tick, a: s.ack, left: this.world.enemies.length, debtor: this.world.debtor, ...s.tell.world(this.world, s.pl) }, ev = evs.filter(e => concerns(e, s.pl)).map(tidyEvent)
       if (ev.length) m.ev = ev
       s.send(m)

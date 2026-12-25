@@ -378,7 +378,7 @@ export const GUILDS: Record<GuildId, { name: string; motto: string; about: strin
     about: 'Everyone here was killed by something Overdue and walked home with nothing.', perk: '+20 life, and your weapon survives an Overdue death' },
 }
 
-export type NpcAction = 'guild' | 'smith' | 'bounty' | 'vault' | 'respec' | 'shop'
+export type NpcAction = 'guild' | 'smith' | 'bounty' | 'vault' | 'respec' | 'shop' | 'bank'
 export interface NpcDef { id: string; name: string; role: string; lines: string[]; actions: NpcAction[]; look: number }
 export const NPCS: NpcDef[] = [
   { id: 'odile', name: 'Odile Marrow', role: 'Guild registrar', look: 0, actions: ['guild', 'bounty'],
@@ -389,6 +389,8 @@ export const NPCS: NpcDef[] = [
     lines: ['I never lose anything. Ask me where your left glove was in spring.', 'Whatever you carry home goes in the vault. Whatever you carry down is a bet.', 'The Tallykeeper sent me a letter. It was just my height.'] },
   { id: 'sister', name: 'Sister Halfway', role: 'Unpicker of fates', look: 3, actions: ['respec'],
     lines: ['Every choice is a knot. I am good with knots.', 'I died for eleven minutes. Quiet. Terrible wallpaper.', 'The lamps are brightest just after someone fails to come back. You noticed too?'] },
+  { id: 'tolliver', name: 'Tolliver Quill', role: 'Banker to the three guilds', look: 4, actions: ['bank'],
+    lines: ['One strongbox to a family. Whatever one of you puts in, any of you can take out.', 'The door is as thick as I am tall. The Overdue have knocked. We did not answer.', 'I do not ask where it came from. I do write it down.'] },
 ]
 
 /** People held below for what they owe. Each waits on one floor until you settle it. */
@@ -438,8 +440,8 @@ export const TIES: Record<string, { who: DebtorId; freed: string; taken: string 
 }
 /** What the townspeople say once you have made a few of these decisions. */
 export const MOOD: Record<'freed' | 'taken', Record<string, string>> = {
-  freed: { odile: 'Someone I struck off the register walked in this morning and asked for a form. I have no form for that.', brannoch: 'You brought one back. Nobody brings one back. Give me your blade, I will do the edge.', pim: 'I have had to buy more cups.', sister: 'One lamp went dim last night and a person came home. Both of those things are true. Think about it.' },
-  taken: { odile: 'The accounts balanced today. First time in years. I did not sleep.', brannoch: 'The lamps are bright tonight. I know what that means. So do you.', pim: 'You smell like the shaft.', sister: 'Every lamp in the street is burning lovely and bright. Who was it?' },
+  freed: { odile: 'Someone I struck off the register walked in this morning and asked for a form. I have no form for that.', brannoch: 'You brought one back. Nobody brings one back. Give me your blade, I will do the edge.', pim: 'I have had to buy more cups.', sister: 'One lamp went dim last night and a person came home. Both of those things are true. Think about it.', tolliver: 'A box we had closed for good was opened this morning, by the person it belonged to. I had to look up the form.' },
+  taken: { odile: 'The accounts balanced today. First time in years. I did not sleep.', brannoch: 'The lamps are bright tonight. I know what that means. So do you.', pim: 'You smell like the shaft.', sister: 'Every lamp in the street is burning lovely and bright. Who was it?', tolliver: 'Another box with nobody left to open it. We keep them all. The room is nearly full.' },
 }
 /** Anything that takes everything you own gets a name. */
 export const GRUDGE_NAMES = ['Halden the Unpaid', 'Old Merrow', 'Ysolt Twice-Owed', 'Corvane Last Notice', 'The Widow Interest', 'Tamsin No-Refunds']

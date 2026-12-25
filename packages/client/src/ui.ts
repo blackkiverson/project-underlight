@@ -1,4 +1,4 @@
-import { outAt, canCraft, craft, craftable, craftCost, MAT_IDS, MATS, STONES, stoneStat, WILD, WILD_BOSS, WILD_NAME, perform, baseOf, canUse, trainedIn, usedBy, keepsake, TIES, allocate, BASES, buy, canFree, DEBTORS, dropItem, freeCost, MOOD, PACK_MAX, SHIELD, stamMax, restock, settle, shopPrice, bankHaul, canAllocate, claimBounty, CLASSES, DUNGEONS, derive, ELEMENT_NAME, ENEMIES, equip, forge, forgeCost, GAME_TITLE, GUILDS, guildRank, MASTER, ROSTER, joinGuild, newBounty, NPCS, RARITY, RARITY_COLOUR, refresh, respec, respecCost, sell, sellValue, SLOT_NAME, slotFor, SLOTS, solidAt, unequip, starterWeapon, canPay, paysInBlood, STASH_MAX, STAT_LABEL, TREE, TREE_NODES, xpFor } from '@underlight/shared'
+import { BANK_GOLD, BANK_MAX, byChance, emptyBank, outAt, canCraft, craft, craftable, craftCost, MAT_IDS, MATS, STONES, stoneStat, WILD, WILD_BOSS, WILD_NAME, perform, baseOf, canUse, trainedIn, usedBy, keepsake, TIES, allocate, BASES, buy, canFree, DEBTORS, dropItem, freeCost, MOOD, PACK_MAX, SHIELD, stamMax, restock, settle, shopPrice, bankHaul, canAllocate, claimBounty, CLASSES, DUNGEONS, derive, ELEMENT_NAME, ENEMIES, equip, forge, forgeCost, GAME_TITLE, GUILDS, guildRank, MASTER, ROSTER, joinGuild, newBounty, NPCS, RARITY, RARITY_COLOUR, refresh, respec, respecCost, sell, sellValue, SLOT_NAME, slotFor, SLOTS, solidAt, unequip, starterWeapon, canPay, paysInBlood, STASH_MAX, STAT_LABEL, TREE, TREE_NODES, xpFor } from '@underlight/shared'
 import { canFill, fill, HOME_STEPS } from './screen.ts'
 import type { Act, Skill, Mats, Stone, ClassId, DebtorId, GuildId, Item, Mods, Player, Rarity, Slot, StatKey, Stats, World } from '@underlight/shared'
 import { bandOf, debtorSprite, EL_COLOUR, heroSprite } from './render.ts'
@@ -37,7 +37,7 @@ export class UI {
   /** The minimap turns with the dungeon. */ angled = true
   /** Played with thumbs: taps open details first, and wording drops the keys. */ touch = false; flip: (quiet?: boolean) => void = () => {}; /** Playing alone, so menus can stop the world. */ solo = true; leave: () => void = () => {}; list = list
   /** Every change you can make underground goes through here, so a server can be asked instead. */ act: (a: Act) => boolean = a => perform(this.world, this.me, a)
-  shelf: Item[] | null = null; held: DebtorId = 'maren'; find = ''
+  held: DebtorId = 'maren'; find = ''
   view = { x: 0, y: 0, z: 0 }; private hudKey = ''; private card: HTMLElement; private doll = ''; private trying: Item | null = null
   constructor(save: () => void) {
     this.save = save
@@ -107,7 +107,7 @@ export class UI {
     if (!it) return `<div class="it empty"><small>${slot}</small> Nothing</div>`
     const worn = this.me.p.gear[slotFor(this.me.p, it)], cmp = where !== 'worn' && worn && it.power ? it.power - worn.power : 0
     return `<div class="it" style="--q:${RARITY_COLOUR[it.rarity]}">${art(baseOf(it)?.name ?? '', it.rarity, 54, 54)}<div class="hd"><b>${esc(it.name)}${it.forged ? ` +${it.forged}` : ''}</b><small>${RARITY[it.rarity]} ${weightOf(it) ?? ''} ${SLOT_NAME[it.slot]}, item level ${it.ilvl}</small></div><ul>${it.power ? `<li>${it.power} power${cmp ? ` <em class="${cmp > 0 ? 'up' : 'dn'}">${cmp > 0 ? '+' : ''}${cmp.toFixed(1)}</em>` : ''}</li>` : ''}${mods(it.mods)}</ul>${training(this.me.p.cls, it)}
-      ${where === 'shop' ? `<div class="acts"><button data-buy="${it.id}" ${this.me.p.gold < shopPrice(it) ? 'disabled' : ''}>Buy for ${shopPrice(it)}</button></div>` : where === 'worn' ? '' : `<div class="acts">${canUse(this.me.p.cls, it) ? `<button data-eq="${it.id}">Equip</button>` : ''}${where === 'vault' && this.panel === 'npc' ? `<button data-sell="${it.id}">Sell for ${sellValue(it)}</button>` : ''}</div>`}</div>`
+      ${where === 'shop' ? `<div class="acts"><button data-buy="${it.id}" ${this.me.p.gold < shopPrice(it) ? 'disabled' : ''}>Buy for ${shopPrice(it)}</button></div>` : where === 'worn' ? '' : `<div class="acts">${canUse(this.me.p.cls, it) ? `<button data-eq="${it.id}">Equip</button>` : ''}${where === 'vault' && this.panel === 'npc' ? `<button data-sell="${it.id}">${sellValue(it) ? `Sell for ${sellValue(it)}` : 'Throw away'}</button>` : ''}</div>`}</div>`
   }
   private bag() { return this.world.depth ? this.me.pack : this.me.p.stash }
   private drawDoll() {
@@ -117,17 +117,17 @@ export class UI {
     c.drawImage(alcove(l.cls, PORTRAIT.w, PORTRAIT.h), 0, 0); c.drawImage(portrait(l, f), 0, 0)
   }
   /** Details for one item, with the real totals you would have after the swap. */
-  private showCard(el: HTMLElement, it: Item, isWorn: boolean) {
+  private showCard(el: HTMLElement, it: Item, isWorn: boolean, /** At the bank: what a click does. */ word = '') {
     const p = this.me.p, to = isWorn ? el.dataset.worn as Slot : slotFor(p, it), now = derive(p), then = derive({ ...p, gear: { ...p.gear, [to]: isWorn ? undefined : it } }), blood = paysInBlood(this.me), ok = canUse(p.cls, it)
     const diff = COMPARE.flatMap(([k, n, u]) => { const d = +((then[k] as number) - (now[k] as number)).toFixed(1); return d && !(blood && k.startsWith('focus') || blood && k === 'maxFocus') ? [`<div class="${d > 0 ? 'up' : 'dn'}"><dt>${n}</dt><dd>${d > 0 ? '+' : ''}${d}${u}</dd></div>`] : [] }).join('')
     const old = p.gear[to]
     this.card.style.setProperty('--q', RARITY_COLOUR[it.rarity])
     this.card.innerHTML = `<header><b>${esc(it.name)}${it.forged ? ` +${it.forged}` : ''}</b><small>${RARITY[it.rarity]} ${weightOf(it) ?? ''} ${SLOT_NAME[it.slot]}, item level ${it.ilvl}</small></header>${it.power ? `<p class="pow"><b>${it.power}</b> power</p>` : ''}<ul>${mods(it.mods)}</ul>${training(p.cls, it)}
-      ${isWorn || !ok ? '' : `<h4>${old ? `Instead of ${esc(old.name)}` : 'If you put it on'}</h4><dl>${diff || '<div><dt>No change</dt></div>'}</dl>`}${this.touch ? `<footer class="do">${isWorn ? '<button class="main" data-do>Take off</button>' : `${ok ? '<button class="main" data-do>Equip</button>' : ''}<button data-drop>Drop</button>`}</footer>` : `<footer>${isWorn ? 'Worn. Click to take off.' : ok ? 'Click to equip. Right-click to drop.' : 'Sell it to Pim, or right-click to drop.'}</footer>`}`
+      ${isWorn || !ok ? '' : `<h4>${old ? `Instead of ${esc(old.name)}` : 'If you put it on'}</h4><dl>${diff || '<div><dt>No change</dt></div>'}</dl>`}${word ? this.touch ? `<footer class="do"><button class="main" data-do>${word}</button></footer>` : `<footer>Click to ${word.toLowerCase()}.</footer>` : this.touch ? `<footer class="do">${isWorn ? '<button class="main" data-do>Take off</button>' : `${ok ? '<button class="main" data-do>Equip</button>' : ''}<button data-drop>Drop</button>`}</footer>` : `<footer>${isWorn ? 'Worn. Click to take off.' : ok ? 'Click to equip. Right-click to drop.' : 'Sell it to Pim, or right-click to drop.'}</footer>`}`
     this.card.hidden = false
     const q = el.getBoundingClientRect(), w = this.card.offsetWidth, h = this.card.offsetHeight
     // Keep clear of the character, who is trying the item on: below the item, else above, else beside it.
-    const under = q.bottom + 6 + h < innerHeight - 6, over = q.top - 6 - h > 6, beside = isWorn || !(under || over), store = this.box.querySelector('.store')!.getBoundingClientRect()
+    const under = q.bottom + 6 + h < innerHeight - 6, over = q.top - 6 - h > 6, beside = isWorn || !(under || over), store = (el.closest('.store') ?? this.box.querySelector('.store'))!.getBoundingClientRect()
     const x = beside ? (q.right + 10 + w < innerWidth - 6 ? q.right + 10 : q.left - w - 10) : Math.max(store.left, Math.min(q.left, store.right - w)), y = beside ? q.top : under ? q.bottom + 6 : q.top - 6 - h
     this.card.style.left = `${Math.max(6, Math.min(innerWidth - w - 6, x))}px`; this.card.style.top = `${Math.max(6, Math.min(innerHeight - h - 6, y))}px`
   }
@@ -251,7 +251,9 @@ export class UI {
     for (const [sel, free] of [['[data-free]', true], ['[data-take]', false]] as const) this.on(sel, () => { if (this.act({ do: 'settle', id: d.id, free })) { this.save(); this.debtor(free ? 'freed' : 'taken') } })
   }
 
-  talk() {
+  /** `again` redraws the same conversation where it was. */
+  talk(again = false) {
+    const top = again ? this.box.scrollTop : 0, down = again ? [...this.box.querySelectorAll('.what,.cells')].map(e => e.scrollTop) : []
     const p = this.me.p, n = this.npc < NPCS.length ? NPCS[this.npc]! : DEBTORS[this.npc - NPCS.length]!, fates = Object.values(p.folk), mood = fates.filter(f => f === 'taken').length > fates.filter(f => f === 'freed').length ? 'taken' : 'freed'
     let line = n.lines[this.line % n.lines.length]!
     if (this.npc < NPCS.length) { if (fates.length && this.line % 2 === 0) line = MOOD[mood][n.id]!; else if (!fates.length && n.id === 'sister') line = 'There are people held in the Ossuary. Not bones. People. Nobody goes back for them once they can go deeper.' }
@@ -262,18 +264,41 @@ export class UI {
     if (n.actions.includes('smith')) body += this.bench() + `<h3>Reforge worn gear</h3><p class="note">Each reforge improves an item by 8%, up to five times. You have ${p.gold} gold.</p>${SLOTS.filter(s => p.gear[s]).map(s => { const it = p.gear[s]!; return `<div class="line">${art(baseOf(it)?.name ?? '', it.rarity, 40, 40)}<span style="color:${RARITY_COLOUR[it.rarity]}">${esc(it.name)} +${it.forged}</span><button data-f="${s}" ${it.forged >= 5 || p.gold < forgeCost(it) ? 'disabled' : ''}>${it.forged >= 5 ? 'Finished' : `Reforge for ${forgeCost(it)}`}</button></div>` }).join('') || '<p>You have nothing on. The vault may have a spare.</p>'}`
     if (n.actions.includes('vault')) body += `<h3>Vault ${p.stash.length}/${STASH_MAX}</h3>${p.gear.weapon ? '' : '<button class="main" data-loan>Borrow a weapon</button>'}<div class="grid">${p.stash.map(i => this.item(i, 'vault')).join('') || '<p class="note">Empty for now.</p>'}</div>`
     if (n.actions.includes('respec')) body += `<h3>Unpick the web</h3><p>Return every point you have spent. Costs ${respecCost(p)} gold.</p><button data-r ${p.nodes.length < 2 || p.gold < respecCost(p) ? 'disabled' : ''}>Unpick everything</button>`
-    if (n.actions.includes('shop')) { this.shelf ??= restock(p, this.r); body += `<h3>For sale</h3><p class="note">You have ${p.gold} gold. New stock each time you come home.</p><div class="grid">${this.shelf.map(i => this.item(i, 'shop')).join('') || '<p class="note">All sold.</p>'}</div>` }
+    if (n.actions.includes('bank')) body += this.strongbox()
+    if (n.actions.includes('shop')) { if (this.solo) this.me.shelf ??= restock(p, this.r); const shelf = this.me.shelf ?? []; body += `<h3>For sale</h3><p class="note">You have ${p.gold} gold. ${this.solo ? 'New stock each time you come home.' : 'New stock every four hours.'}</p><div class="grid">${shelf.map(i => this.item(i, 'shop')).join('') || '<p class="note">All sold.</p>'}</div>` }
     this.box.innerHTML = `<button class="x" aria-label="Close">Close</button><h2>${n.name} <small>${n.role}</small></h2><blockquote>${line}</blockquote>${'perk' in n ? `<p class="perk">${n.perk}</p>` : ''}${body}`
     this.paint()
-    const re = () => { this.changed(); this.talk() }
-    this.on('.x', () => this.close()); this.on('[data-g]', b => { joinGuild(p, b.dataset.g as GuildId); re() }); this.on('[data-bounty]', () => { newBounty(p, this.r); re() })
-    this.on('[data-claim]', () => { claimBounty(p); this.say('Paid in full.', 'good'); re() }); this.on('[data-f]', b => { forge(p, b.dataset.f as Slot); re() }); this.on('[data-r]', () => { respec(p); re() })
-    const at = this.box.querySelector('.what')?.scrollTop ?? 0, keep = () => { const y = this.box.scrollTop, q = this.box.querySelector('.what')?.scrollTop ?? at; this.talk(); this.box.scrollTop = y; const w = this.box.querySelector('.what'); if (w) w.scrollTop = q }
-    this.on('[data-mk]', b => { this.make.name = b.dataset.mk!; keep() }); this.on('[data-st]', b => { this.make.stone = b.dataset.st as Stone; keep() }); this.on('[data-fine]', () => { this.make.fine = !this.make.fine; keep() })
-    this.on('[data-craft]', () => { const it = craft(p, this.r, this.make.name, this.make.stone || null, this.make.fine); if (it) this.say(`${it.name}. Sent to your vault.`, 'good'); this.changed(); keep() })
-    this.on('[data-eq]', b => { equip(p, p.stash, b.dataset.eq!); re() }); this.on('[data-sell]', b => { sell(p, b.dataset.sell!); re() })
-    this.on('[data-buy]', b => { if (buy(p, this.shelf!, b.dataset.buy!)) this.say('Sent to your vault.', 'good'); else this.say('The vault is full.', 'bad'); re() })
-    this.on('[data-loan]', () => { p.gear.weapon = starterWeapon(p.cls); re() })
+    const redo = () => this.talk(true), re = () => { this.changed(); redo() }
+    /** Online, the server settles anything left to chance, and the panel redraws when it answers. */
+    const ask = (a: Act, b?: HTMLElement) => { const ok = this.act(a); if (ok && !this.solo && byChance(a)) { if (b) (b as HTMLButtonElement).disabled = true } else re(); return ok }
+    this.on('.x', () => this.close()); this.on('[data-g]', b => ask({ do: 'guild', id: b.dataset.g as GuildId })); this.on('[data-bounty]', b => ask({ do: 'bounty' }, b))
+    this.on('[data-claim]', () => { if (ask({ do: 'claim' })) this.say('Paid in full.', 'good') }); this.on('[data-f]', b => ask({ do: 'forge', slot: b.dataset.f as Slot })); this.on('[data-r]', () => ask({ do: 'respec' }))
+    this.on('[data-mk]', b => { this.make.name = b.dataset.mk!; redo() }); this.on('[data-st]', b => { this.make.stone = b.dataset.st as Stone; redo() }); this.on('[data-fine]', () => { this.make.fine = !this.make.fine; redo() })
+    this.on('[data-craft]', b => ask({ do: 'craft', id: this.make.name, stone: this.make.stone || null, fine: this.make.fine }, b))
+    if (!n.actions.includes('bank')) this.on('[data-eq]', b => ask({ do: 'equip', id: b.dataset.eq! })); this.on('[data-sell]', b => ask({ do: 'sell', id: b.dataset.sell! }))
+    this.on('[data-buy]', b => { if (ask({ do: 'buy', id: b.dataset.buy! })) this.say('Sent to your vault.', 'good'); else this.say('The vault is full.', 'bad') })
+    this.on('[data-loan]', () => ask({ do: 'loan' }))
+    if (n.actions.includes('bank')) this.counter(ask)
+    if (again) { this.card.hidden = true; this.box.scrollTop = top; this.box.querySelectorAll('.what,.cells').forEach((e, i) => { e.scrollTop = down[i] ?? 0 }) }
+  }
+  /** The vault beside the bank. A click sends a thing across. */
+  private strongbox(): string {
+    const p = this.me.p, b = this.me.bank ?? emptyBank(), mine = MAT_IDS.some(k => p.mats[k]), theirs = MAT_IDS.some(k => b.mats[k]), can = (ok: boolean) => ok ? '' : 'disabled'
+    const cells = (list: Item[], max: number, way: string, word: string) => `<div class="cells">${Array.from({ length: Math.min(max, Math.max(14, Math.ceil((list.length + 1) / 7) * 7)) }, (_, i) => { const it = list[i]; return it ? `<button class="cell r${it.rarity} ${canUse(p.cls, it) ? '' : 'no'}" data-${way}="${it.id}" style="--q:${RARITY_COLOUR[it.rarity]}" aria-label="${esc(it.name)}. ${word}">${art(baseOf(it)?.name ?? '', it.rarity, 50, 50)}</button>` : '<div class="cell"></div>' }).join('')}</div>`
+    return `<div class="boxes"><section class="store"><h3>Your vault <small>${p.stash.length}/${STASH_MAX}</small></h3><p class="note">For ${esc(p.name)} alone. ${this.touch ? 'Tap' : 'Click'} to put in the bank.</p>${cells(p.stash, STASH_MAX, 'in', 'Put in the bank')}</section>
+      <section class="store"><h3>The bank <small>${b.items.length}/${BANK_MAX}</small></h3><p class="note">Shared by all your ${this.solo ? 'characters on this device' : 'online characters'}.</p>${cells(b.items, BANK_MAX, 'out', 'Take out')}</section></div>
+      <h3>Gold</h3><p>You have <b>${p.gold}</b>. The bank holds <b>${b.gold}</b>.</p><div class="acts"><button data-gold="100" ${can(p.gold > 0)}>Put in 100</button><button data-gold="${BANK_GOLD}" ${can(p.gold > 0)}>Put in all</button><button data-gold="-100" ${can(b.gold > 0)}>Take out 100</button><button data-gold="${-BANK_GOLD}" ${can(b.gold > 0)}>Take out all</button></div>
+      <h3>Materials</h3><div class="boxes"><section>${matList(p.mats)}<div class="acts"><button data-mats="1" ${can(mine)}>Put in all</button></div></section><section>${matList(b.mats)}<div class="acts"><button data-mats="" ${can(theirs)}>Take out all</button></div></section></div>`
+  }
+  private counter(ask: (a: Act) => boolean) {
+    const { p } = this.me
+    for (const [way, act, word, from, full] of [['in', 'store', 'Put in the bank', p.stash, 'The bank is full.'], ['out', 'fetch', 'Take out', this.me.bank?.items ?? [], 'Your vault is full.']] as const) this.box.querySelectorAll<HTMLElement>(`[data-${way}]`).forEach(e => {
+      const id = e.dataset[way]!, it = from.find(q => q.id === id)!, go = () => { if (!ask({ do: act, id })) this.say(full, 'bad') }, show = () => this.showCard(e, it, false, word)
+      e.onpointerenter = q => { if (q.pointerType !== 'touch') show() }; e.onpointerleave = q => { if (q.pointerType !== 'touch') this.card.hidden = true }; e.onfocus = () => { if (e.matches(':focus-visible')) show() }; e.onblur = () => { if (!this.touch) this.card.hidden = true }
+      e.onclick = () => { if (!this.touch) { go(); return } this.box.querySelectorAll('.target').forEach(q => q.classList.remove('target')); e.classList.add('target'); show(); const b = this.card.querySelector<HTMLElement>('[data-do]'); if (b) b.onclick = go }
+    })
+    this.box.onclick = e => { if (this.touch && !(e.target as HTMLElement).closest('[data-in],[data-out]')) this.card.hidden = true }
+    this.on('[data-gold]', b => ask({ do: 'gold', n: +b.dataset.gold! })); this.on('[data-mats]', b => ask({ do: 'mats', into: !!b.dataset.mats }))
   }
   help() {
     const keys = ['all', 'Tempered and up', 'Storied and up'], full = canFill()

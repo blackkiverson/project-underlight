@@ -1,6 +1,7 @@
 // What travels between the game server and a player's screen. Only changes are sent: the connection
 // never loses or reorders messages, so both ends always agree on what the other already knows.
-import type { Profile } from './profile.ts'
+import type { Item, Profile } from './profile.ts'
+import type { Bank } from './bank.ts'
 import { newProfile } from './profile.ts'
 import type { Drop, Enemy, GameEvent, Hazard, Input, Player, Shot, World, Zone, Burst, Hex } from './sim.ts'
 
@@ -59,7 +60,7 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000
 export type Things = Partial<Record<ThingKind, unknown[][]>>
 export type Up = { k: 'join'; code: string; depth: number; /** Open the Reach, not a floor. */ wild?: boolean; p: unknown; token?: string; /** Play a saved character instead of a copy. */ session?: string; char?: string } | { k: 'acct'; do: 'create' | 'enter' | 'recover' | 'again' | 'leave' | 'born' | 'forget' | 'erase'; name?: string; pass?: string; recovery?: string; session?: string; cls?: string; char?: string } | { k: 'i'; f: number; n: number; i: Packed[]; /** The moment of the server's clock that was on the screen, in ticks. */ v?: number } | { k: 'act'; a: unknown } | { k: 'rise' } | { k: 'ping'; c: number } | { k: 'bye' }
 export interface Snapshot { k: 's'; /** Server tick. */ n: number; /** Your last input it includes. */ a: number; left: number; debtor: World['debtor']; /** Digging sites that changed: which, and how much is left. */ lodes?: [number, number][]; me?: Person; they?: Record<string, Person>; now?: Things; gone?: Partial<Record<ThingKind, number[]>>; ev?: GameEvent[] }
-export type Down = Snapshot | { k: 'w'; you: string; token: string; code: string } | { k: 'f'; f: number; depth: number; seed: number; sum: number; wild: boolean } | { k: 'p'; id: string; p: Partial<Profile>; /** Yours: sent with the most life you can have. */ mine: boolean; maxHp: number } | { k: 'l'; id: string } | { k: 'pong'; c: number } | { k: 'e'; why: string } | { k: 'acct'; name: string; session?: string; /** Shown once. */ recovery?: string; chars: { id: string; p: Profile }[] }
+export type Down = Snapshot | { k: 'w'; you: string; token: string; code: string } | { k: 'f'; f: number; depth: number; seed: number; sum: number; wild: boolean } | { k: 'p'; id: string; p: Partial<Profile>; /** Yours: sent with the most life you can have. */ mine: boolean; maxHp: number } | { k: 'l'; id: string } | { k: 't'; /** Yours alone: the shop's shelf and your strongbox. */ shelf: Item[] | null; bank: Bank | null } | { k: 'pong'; c: number } | { k: 'e'; why: string } | { k: 'acct'; name: string; session?: string; /** Shown once. */ recovery?: string; chars: { id: string; p: Profile }[] }
 
 /** A number both ends can compare, to be sure they built the same floor. */
 export const floorSum = (w: World) => { let n = 7; for (const v of w.map.solid) n = (n * 31 + v) | 0; for (const p of w.map.props) n = (n * 31 + Math.round(p.x * 8) + Math.round(p.y * 8)) | 0; return n }

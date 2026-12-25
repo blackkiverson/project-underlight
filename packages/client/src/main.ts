@@ -2,7 +2,7 @@ import '@fontsource/jersey-10/400.css'
 import { fill } from './screen.ts'
 import { incoming, invited, record, returned, title } from './menu.ts'
 import { account } from './account.ts'
-import { all, hold, put, unpack } from './store.ts'
+import { all, hold, openBank, put, putBank, unpack } from './store.ts'
 import type { Run } from './store.ts'
 import { Net } from './net.ts'
 import type { Lag } from './net.ts'
@@ -11,7 +11,7 @@ import { keepPrefs, prefs } from './prefs.ts'
 import '@fontsource/alegreya-sans/400.css'
 import '@fontsource/alegreya-sans/700.css'
 import './style.css'
-import { CITY_GATE, MATS, canFree, perform, retrain, CLASSES, DEBTORS, ENEMIES, GAME_TITLE, reachable, makePlayer, makeWorld, newProfile, noInput, NPCS, refresh, revive, spawn, step } from '@underlight/shared'
+import { byChance, CITY_GATE, MATS, canFree, perform, retrain, CLASSES, DEBTORS, ENEMIES, GAME_TITLE, reachable, makePlayer, makeWorld, newProfile, noInput, NPCS, refresh, revive, spawn, step } from '@underlight/shared'
 import type { Act, ClassId, Enemy, Input, Player, Profile, World } from '@underlight/shared'
 import { heroSprite, Renderer } from './render.ts'
 import { lookOf, starterLook } from './figures.ts'
@@ -43,7 +43,7 @@ const ANGLED = 'underlight.angled.v1'; try { view.angled = ui.angled = localStor
 let me: Player = makePlayer(ME, newProfile('bulwark', '')), world: World = makeWorld(0, 1, [me])
 /** Floors already seen load at once. A new one takes a moment to draw, so the loading screen comes down first. */
 const shown = new WeakSet<object>(); let held = 0, since = 0
-const enter = (w: World) => { world = w; ui.toast.replaceChildren(); ui.world = w; ui.me = me; if (!w.depth) ui.shelf = null; view.gate = !w.depth && gate ? GATE : null; ui.gate = gate?.world.depth ?? 0; ui.gateWild = !!gate?.world.wild; if (live && !shown.has(w.map)) { shown.add(w.map); drop(w.depth, w.wild); held = 2; since = performance.now() } }
+const enter = (w: World) => { world = w; ui.toast.replaceChildren(); ui.world = w; ui.me = me; if (!w.depth && !net) me.shelf = null; view.gate = !w.depth && gate ? GATE : null; ui.gate = gate?.world.depth ?? 0; ui.gateWild = !!gate?.world.wild; if (live && !shown.has(w.map)) { shown.add(w.map); drop(w.depth, w.wild); held = 2; since = performance.now() } }
 /** A fresh floor, or the city. */
 const go = (depth: number, wild = false) => {
   if (wild) depth = Math.max(4, me.p.deepest)
@@ -74,13 +74,18 @@ ui.world = world; ui.me = me
 const together = async (p: Profile, code: string, depth: number, lag: Lag, wild = false, char?: string): Promise<string | null> => {
   const n = new Net(lag); n.kept = !!char
   n.onFloor = w => { net = n; ME = n.id; me = n.me; me.filter = prefs.names; live = true; gate = null; ui.solo = false; ui.act = act; const first = ui.panel === 'title'; enter(w); if (ui.panel === 'dead' || first) ui.open('none'); if (first) ui.say(`Room ${n.code}. Others can join with that code.`, 'good'); else ui.say(w.wild ? 'Back at the gate.' : w.depth ? `Floor ${w.depth}.` : 'Back in Lanternreach.') }
-  n.onProfile = () => { if (net === n && ui.panel === 'gear') ui.open('gear'); if (net === n && ui.panel === 'yard') ui.yard() }
+  n.onProfile = () => { if (net === n && ui.panel === 'gear') ui.open('gear'); if (net === n && ui.panel === 'npc') ui.talk(true); if (net === n && ui.panel === 'yard') ui.yard() }
   n.onEnd = why => { if (net === n) { ui.leave(); ui.say(why, 'bad') } }
   return n.join(p, code, depth, wild, char ? { session: account.session, char } : undefined)
 }
 /** Menu orders go to the server. Anything that only touches your own things is shown at once. */
-const act = (a: Act): boolean => { if (!net || me.dead) return false; if (a.do === 'settle' && a.free && !canFree(me, a.id)) return false; const ok = a.do === 'settle' || a.do === 'craft' || perform(world, me, a); if (ok) net.act(a); return ok }
-const alone = ui.act
+const act = (a: Act): boolean => { if (!net || me.dead) return false; if (a.do === 'settle' && a.free && !canFree(me, a.id)) return false; const ok = byChance(a) || perform(world, me, a); if (ok) net.act(a); return ok }
+/** Alone, the game does it on the spot. The bank is written down before the character, so nothing is lost between the two. */
+const alone = ui.act = a => {
+  if (a.do !== 'store' && a.do !== 'fetch' && a.do !== 'gold' && a.do !== 'mats') return perform(world, me, a)
+  me.bank = openBank(); if (!perform(world, me, a)) return false
+  if (!putBank(me.bank)) ui.say('This browser is not letting the game save.', 'bad'); save(); return true
+}
 /** The front of the game, before a character is chosen and after leaving one. */
 const front = () => { const wide = () => { if (touch.on) void fill(); hold() }; title(ui, { begin: (c, n) => { wide(); begin(newProfile(c, n)) }, resume: s => { wide(); begin(s.p, s.run) }, together: (p, code, depth, lag, wild, char) => { wide(); return together(p, code, depth, lag, wild, char) } }) }
 /** A character arriving in the link. It is only offered, never added without a yes. */
@@ -134,8 +139,8 @@ function prompt(): string {
   if (ui.panel !== 'none' || me.dead) return ''
   const n = world.depth ? undefined : nearNpc(), at = reachable(world, me)
   if (at?.kind === 'item') return `Pick up ${at.drop.item!.name}`
-  if (net && !world.depth) return atExit() || atEast() ? 'Choose where to go' : ''
   if (n) return `Talk to ${nameOf(n.v)}`
+  if (net && !world.depth) return atExit() || atEast() ? 'Choose where to go' : ''
   if (atGate()) return gate!.world.wild ? 'Go back to the Reach' : `Go back to floor ${gate!.world.depth}`
   if (atEast()) return 'Leave by the East Gate'
   if (at?.kind === 'lode') return me.dig ? '' : `Dig the ${MATS[at.lode.kind].source}`
@@ -156,7 +161,7 @@ function read(): Input {
   }
   i.use = [down || once.has('LMB'), k('KeyQ'), k('KeyE'), k('KeyR')]; i.dodge = k('ShiftLeft') || k('ShiftRight'); i.block = guard; i.recall = k('KeyT'); i.interact = once.has('KeyF'); i.take = take; take = 0
   if (thumb) { i.use = i.use.map((u, n) => u || thumb!.use[n]!) as Input['use']; i.dodge ||= thumb.dodge; i.recall ||= thumb.recall; i.block ||= thumb.block }
-  if (i.interact && !world.depth && reachable(world, me)?.kind !== 'item') { if (net) { if (atExit() || atEast()) ui.leave(); return noInput() } const n = nearNpc(); if (n) { ui.npc = n.v; ui.line++; ui.open('npc') } else if (atGate()) back(); else if (atEast()) ui.open('reach'); else if (atExit()) ui.open('shaft'); return noInput() }
+  if (i.interact && !world.depth && reachable(world, me)?.kind !== 'item') { const n = nearNpc(); if (n) { if (!net) me.bank = openBank(); ui.npc = n.v; ui.line++; ui.open('npc') } else if (net) { if (atExit() || atEast()) ui.leave() } else if (atGate()) back(); else if (atEast()) ui.open('reach'); else if (atExit()) ui.open('shaft'); return noInput() }
   return i
 }
 

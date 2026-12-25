@@ -145,7 +145,10 @@ export function unequip(p: Profile, into: Item[], slot: Slot, max: number): bool
   into.push(it); delete p.gear[slot]
   return true
 }
-export const sellValue = (it: Item) => Math.round((4 + it.ilvl * 2) * [1, 2, 4, 9, 20][it.rarity]!)
+/** An id nothing in this list has yet. */
+export const equipId = (id: string, list: Item[]) => { while (list.some(q => q.id === id)) id += '+'; return id }
+/** Borrowed gear is worth nothing, or Pim would be lending out gold. */
+export const sellValue = (it: Item) => it.name.startsWith('Borrowed ') ? 0 : Math.round((4 + it.ilvl * 2) * [1, 2, 4, 9, 20][it.rarity]!)
 export function sell(p: Profile, id: string): boolean {
   const i = p.stash.findIndex(x => x.id === id)
   if (i < 0) return false
@@ -200,6 +203,8 @@ export function claimBounty(p: Profile): boolean {
 
 /** What Orr has on the shelf today. A clear, fair price: about four times what it would sell for. */
 export const shopPrice = (it: Item) => sellValue(it) * 4 + 20
+/** Online the shelf changes every four hours, not every visit. */
+export const shelfRng = (p: Profile, now: number): Rng => { let n = Math.floor(now / 144e5) ^ Math.floor((p.born ?? 0) % 2147483647) ^ p.deepest * 7919; n = Math.imul(n ^ n >>> 15, 2246822519); return { s: (n ^ n >>> 13) >>> 1 } }
 export function restock(p: Profile, r: Rng): Item[] { return Array.from({ length: 4 }, (_, i) => rollItem(r, Math.max(1, p.deepest * 2 - 2), 40, i === 0 ? 2 : 1, p.cls)) }
 export function buy(p: Profile, shelf: Item[], id: string): boolean {
   const i = shelf.findIndex(x => x.id === id), it = shelf[i]

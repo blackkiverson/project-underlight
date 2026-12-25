@@ -134,3 +134,5 @@ body:not(.touch) .mini{border:10px solid;border-image:var(--frame) 16/10px;backg
 .sign{display:grid;gap:12px;max-width:380px;margin:14px 0}.sign label{display:grid;gap:4px}.sign input,.sign select{background:var(--ink);color:inherit;border:2px solid var(--line);padding:9px 10px;font:inherit;width:100%;box-sizing:border-box}.sign>button{justify-self:start}
 .recovery{background:var(--ink);border:2px solid var(--line);padding:14px;text-align:center}.recovery b{font:400 30px/1.1 var(--pix);letter-spacing:.06em;user-select:all;overflow-wrap:anywhere}
 .char.on{background:#2a2348}
+
+.boxes{display:grid;grid-template-columns:1fr 1fr;gap:18px}.boxes .store{max-height:330px}.boxes .cells{min-height:176px}.p-npc .acts{flex-wrap:wrap}@media(max-width:640px){.boxes{grid-template-columns:1fr}.boxes .store{max-height:300px}}

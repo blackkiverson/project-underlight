@@ -1,6 +1,6 @@
 // Characters on this device. Each has its own entry, so one bad save cannot take the others with it.
-import { CLASSES, cleanCarried, cleanProfile, PACK_MAX, upgrade } from '@underlight/shared'
-import type { DebtorId, Drop, Enemy, Item, Lode, Mats, Profile } from '@underlight/shared'
+import { CLASSES, cleanCarried, cleanProfile, emptyBank, PACK_MAX, upgrade } from '@underlight/shared'
+import type { Bank, DebtorId, Drop, Enemy, Item, Lode, Mats, Profile } from '@underlight/shared'
 
 /** An unfinished trip. Kept so a reload or closed tab costs nothing: the same floor, with the same things dead and dropped. */
 export interface Run { depth: number; seed?: number; pack: Item[]; purse: number; hp: number; town?: boolean; x?: number; y?: number; enemies?: Enemy[]; drops?: Drop[]; debtor?: DebtorId | null; nextId?: number; born?: number; burden?: boolean; spared?: boolean; /** Out in open country, and what was still there to dig. */ wild?: boolean; lodes?: Lode[]; sack?: Mats }
@@ -25,6 +25,10 @@ export function all(): Saved[] {
   try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i)!; if (!k.startsWith(PRE)) continue; const s = read(k) as Saved | null; if (s?.p?.v === 1 && CLASSES[s.p.cls]) out.push({ p: upgrade(s.p), run: real(s.run), at: s.at || 0 }) } } catch { /* storage is off */ }
   return out.sort((a, b) => b.at - a.at)
 }
+const BANK = 'underlight.bank.v1'
+/** The strongbox shared by everyone on this device. Read afresh each time, in case another tab has used it. */
+export const openBank = (): Bank => { const b = read(BANK) as Bank | null; return b && Array.isArray(b.items) ? { items: b.items, gold: b.gold || 0, mats: b.mats ?? {}, rev: 0 } : emptyBank() }
+export const putBank = (b: Bank): boolean => { try { localStorage.setItem(BANK, JSON.stringify(b)); return true } catch { return false } }
 /** Ask the browser not to clear saves when space runs low or the game has not been opened for a while. */
 export const hold = () => { void navigator.storage?.persist?.().catch(() => false) }
 

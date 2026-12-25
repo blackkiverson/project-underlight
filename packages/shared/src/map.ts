@@ -1,11 +1,11 @@
 import { between, int, pick, rnd } from './profile.ts'
 import type { Rng } from './profile.ts'
 import { DEBTORS, dungeonOf, NPCS } from './content.ts'
-import type { DebtorId, Fate } from './content.ts'
+import type { DebtorId, Fate, NpcAction } from './content.ts'
 import type { Lode } from './wild.ts'
 
 /** solid: 0 walkable, 1 wall (blocks sight), 2 low obstacle (blocks movement only) */
-export interface Prop { kind: string; x: number; y: number; w: number; h: number; v: number; /** Houses: how far the building is turned, whose it is, and how it looks. */ a?: number; owner?: DebtorId; mood?: 'dark' | 'lit' | 'shut' }
+export interface Prop { kind: string; x: number; y: number; w: number; h: number; v: number; /** Houses: how far the building is turned, whose it is, and how it looks. */ a?: number; owner?: DebtorId; mood?: 'dark' | 'lit' | 'shut'; /** The Guild Hall, where the bank is. */ hall?: boolean }
 /** A crowd: where it stands, and room for each member. */
 export interface Pack { x: number; y: number; spots: [number, number][] }
 export interface GameMap {
@@ -96,6 +96,20 @@ export function flow(m: GameMap, sx: number, sy: number, limit = 24): Int16Array
 export const inHouse = (p: Prop, x: number, y: number, pad = 0) => { const dx = x - p.x, dy = y - p.y, c = Math.cos(p.a ?? 0), s = Math.sin(p.a ?? 0); return Math.abs(dx * c + dy * s) < p.w / 2 + pad && Math.abs(-dx * s + dy * c) < p.h / 2 + pad }
 /** The way out to open country, at the end of the east road. */ export const CITY_GATE: [number, number] = [60, 28]
 export type Folk = Partial<Record<DebtorId, Fate>>
+/** Where the townspeople stand, in the order of NPCS. */
+const SPOTS: [number, number][] = [[33.6, 12.6], [46.4, 14.4], [16.5, 16.5], [10.5, 28.4], [28.4, 13.2]]
+/** Where people live once they have been freed. */
+const HOMES: Record<DebtorId, [number, number]> = { maren: [48.6, 36.4], orr: [15.5, 38.8], pell: [26, 36], wenna: [9.8, 36.8], ilse: [28.5, 47.5], corin: [35.5, 42.6] }
+/** Is somebody who does this within arm's reach? Only people you freed yourself will deal with you. */
+export const serves = (folk: Folk, x: number, y: number, what: NpcAction): boolean => {
+  const near = ([a, b]: [number, number]) => Math.hypot(a - x, b - y) < 3
+  return NPCS.some((n, i) => n.actions.includes(what) && near(SPOTS[i]!)) || DEBTORS.some(d => folk[d.id] === 'freed' && d.actions.includes(what) && near(HOMES[d.id]))
+}
+/** A shared town is the same for everyone, so each screen adds the people and the lit windows its own player earned. */
+export function ownTown(m: GameMap, folk: Folk): void {
+  for (const p of m.props) if (p.owner) p.mood = folk[p.owner] === 'freed' ? 'lit' : folk[p.owner] === 'taken' ? 'shut' : 'dark'
+  DEBTORS.forEach((d, i) => { const v = NPCS.length + i; if (folk[d.id] === 'freed' && !m.props.some(p => p.kind === 'npc' && p.v === v)) m.props.push({ kind: 'npc', x: HOMES[d.id][0], y: HOMES[d.id][1], w: 1, h: 1, v }) })
+}
 export function makeCity(folk: Folk = {}): GameMap {
   const w = 64, h = 52, r: Rng = { s: 77 }
   const m: GameMap = { kind: 'city', w, h, solid: new Uint8Array(w * h), ground: new Uint8Array(w * h), props: [], start: [32, 29.6], exit: [32, 26.6], packs: [], cell: [0, 0] }
@@ -115,17 +129,15 @@ export function makeCity(folk: Folk = {}): GameMap {
   m.props.push({ kind: 'shaft', x: 32, y: 25.6, w: 6, h: 3, v: 0 }); block(29, 22, 6, 4)
   // centre x, centre y, length, depth, turn, look, and whose it is
   const houses: [number, number, number, number, number, number, DebtorId?][] = [
-    [9.5, 13.5, 7, 5, -.5, 0], [20.5, 8, 7, 5, .3, 1], [31, 7.5, 8, 5.4, -.22, 2], [43, 7, 7, 5, .42, 3], [54.5, 11.5, 7.4, 5, -.48, 0], [22, 20, 6, 4.6, .55, 3], [6.5, 23, 6.6, 4.8, .3, 2], [42.5, 20, 6.4, 4.8, -.5, 1], [58, 20, 7, 5, .4, 3],
+    [9.5, 13.5, 7, 5, -.5, 0], [20.5, 8, 7, 5, .3, 1], [31, 7.2, 11.5, 6.6, -.06, 2], [43, 7, 7, 5, .42, 3], [54.5, 11.5, 7.4, 5, -.48, 0], [22, 20, 6, 4.6, .55, 3], [6.5, 23, 6.6, 4.8, .3, 2], [42.5, 20, 6.4, 4.8, -.5, 1], [58, 20, 7, 5, .4, 3],
     [12, 43, 7.4, 5, .5, 1, 'orr'], [23.5, 45.5, 6.4, 4.8, -.42, 0, 'ilse'], [22.5, 33.6, 5.6, 4.2, .4, 2, 'pell'], [38.5, 35, 6, 4.6, -.45, 0], [38, 46.5, 7, 5, .36, 3, 'corin'], [5.5, 36.5, 6, 4.6, -.4, 3, 'wenna'], [47.5, 32.2, 6.4, 4.6, .28, 2, 'maren']]
   for (const [x, y, bw, bh, a, v, owner] of houses) {
-    const p: Prop = { kind: 'house', x, y, w: bw, h: bh, v, a, mood: owner ? (folk[owner] === 'freed' ? 'lit' : folk[owner] === 'taken' ? 'shut' : 'dark') : 'lit', ...(owner ? { owner } : {}) }; m.props.push(p)
-    for (let j = Math.floor(y - 6); j < y + 6; j++) for (let i = Math.floor(x - 6); i < x + 6; i++) if (i >= 0 && j >= 0 && i < w && j < h && inHouse(p, i + .5, j + .5, .15)) m.solid[j * w + i] = 1
+    const p: Prop = { kind: 'house', x, y, w: bw, h: bh, v, a, mood: owner ? (folk[owner] === 'freed' ? 'lit' : folk[owner] === 'taken' ? 'shut' : 'dark') : 'lit', ...(owner ? { owner } : {}), ...(bw > 10 ? { hall: true } : {}) }; m.props.push(p)
+    for (let j = Math.floor(y - 6); j < y + 6; j++) for (let i = Math.floor(x - 7); i < x + 7; i++) if (i >= 0 && j >= 0 && i < w && j < h && inHouse(p, i + .5, j + .5, .15)) m.solid[j * w + i] = 1
   }
-  const spots: [number, number][] = [[33.5, 13.2], [46.4, 14.4], [16.5, 16.5], [10.5, 28.4]]
-  NPCS.forEach((_, i) => m.props.push({ kind: 'npc', x: spots[i]![0], y: spots[i]![1], w: 1, h: 1, v: i }))
+  NPCS.forEach((_, i) => m.props.push({ kind: 'npc', x: SPOTS[i]![0], y: SPOTS[i]![1], w: 1, h: 1, v: i }))
   m.props.push({ kind: 'arch', x: CITY_GATE[0], y: CITY_GATE[1] - .6, w: 3, h: 1, v: 1 })
-  const homes: Record<DebtorId, [number, number]> = { maren: [48.6, 36.4], orr: [15.5, 38.8], pell: [26, 36], wenna: [9.8, 36.8], ilse: [28.5, 47.5], corin: [35.5, 42.6] }
-  DEBTORS.forEach((d, i) => { if (folk[d.id] === 'freed') m.props.push({ kind: 'npc', x: homes[d.id][0], y: homes[d.id][1], w: 1, h: 1, v: NPCS.length + i }) })
+  DEBTORS.forEach((d, i) => { if (folk[d.id] === 'freed') m.props.push({ kind: 'npc', x: HOMES[d.id][0], y: HOMES[d.id][1], w: 1, h: 1, v: NPCS.length + i }) })
   const single = (kind: string, x: number, y: number, v = 0, solid = true) => { m.props.push({ kind, x: x + .5, y: y + .9, w: 1, h: 1, v }); if (solid) block(x, y, 1, 1) }
   single('forge', 49, 13); single('anvil', 47, 13); single('stall', 38, 29); single('stall', 25, 30, 1); single('cart', 40, 23); single('cart', 24, 24, 1); single('bench', 27, 28); single('bench', 36, 28)
   if (folk.maren === 'freed') { single('stall', 50, 35, 1); single('table', 46, 36); single('pot', 45, 35) }

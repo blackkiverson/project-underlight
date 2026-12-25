@@ -1,8 +1,8 @@
 // Signing up, signing in and looking after online characters. No email is asked for, so a recovery code
 // is the only way back in after a forgotten password.
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto'
-import { CLASSES, cleanProfile, newProfile } from '@underlight/shared'
-import type { ClassId, Profile } from '@underlight/shared'
+import { CLASSES, cleanBank, cleanProfile, newProfile } from '@underlight/shared'
+import type { Bank, ClassId, Profile } from '@underlight/shared'
 import type { AccountRow, Store } from './store.ts'
 
 export const CHARS_MAX = 8
@@ -31,10 +31,12 @@ export class Limit {
 export class Refusal extends Error {}
 export interface OnlineChar { id: string; p: Profile }
 export interface Signed { name: string; session?: string; recovery?: string; chars: OnlineChar[] }
+/** An account somebody is playing: its strongbox, and the characters waiting to be written down. */
+interface Desk { bank: Bank; dirty: Map<string, Profile>; done: Set<string>; job: Promise<void> | null }
 const str = (v: unknown, max: number) => (typeof v === 'string' && v.length <= max ? v : '')
 
 export class Accounts {
-  store: Store; /** Characters in a room right now. */ playing = new Set<string>(); private tries = new Limit(12, 600_000); private byName = new Limit(12, 600_000); private fresh = new Limit(10, 3_600_000)
+  store: Store; /** Characters in a room right now. */ playing = new Set<string>(); private owner = new Map<string, string>(); private desks = new Map<string, { users: number; desk: Promise<Desk>; now?: Desk }>(); /** Wait between tries, in milliseconds. */ pause = 300; private tries = new Limit(12, 600_000); private byName = new Limit(12, 600_000); private fresh = new Limit(10, 3_600_000)
   constructor(store: Store) { this.store = store }
   private pass(v: unknown) { const p = str(v, 200); if (p.length < 8) throw new Refusal('Use at least 8 characters for the password.'); return p }
   private async signed(a: AccountRow, extra: Partial<Signed> = {}): Promise<Signed> { const session = randomBytes(32).toString('hex'); await this.store.open(digest(session), a.id, new Date(Date.now() + DAYS * 864e5)); return { name: a.name, session, chars: await this.list(a.id), ...extra } }
@@ -75,8 +77,29 @@ export class Accounts {
     if ((await this.store.chars(id)).some(c => this.playing.has(c.id))) throw new Refusal('One of your characters is still playing.'); await this.store.erase(id)
   }
   /** Claim a character to play. Only one room can have them at a time. */
-  async take(session: unknown, char: unknown): Promise<OnlineChar> {
+  async take(session: unknown, char: unknown): Promise<OnlineChar & { bank: Bank }> {
     const id = await this.mine(session), c = (await this.list(id)).find(q => q.id === char); if (!c) throw new Refusal('That character is not yours.')
-    if (this.playing.has(c.id)) throw new Refusal(`${c.p.name} is still in a room. If the line dropped, try again in half a minute.`); this.playing.add(c.id); return c
+    if (this.playing.has(c.id)) throw new Refusal(`${c.p.name} is still in a room. If the line dropped, try again in half a minute.`); this.playing.add(c.id); this.owner.set(c.id, id)
+    const d = this.desks.get(id) ?? { users: 0, desk: this.store.bank(id).then((b): Desk => ({ bank: cleanBank(b), dirty: new Map(), done: new Set(), job: null })) }; d.users++; this.desks.set(id, d)
+    // read them again now they are claimed: a save may have landed in between
+    try { d.now = await d.desk; const p = (await this.list(id)).find(q => q.id === c.id); if (!p) throw new Refusal('That character is not yours.'); return { ...p, bank: d.now.bank } } catch (e) { this.release(c.id); throw e }
   }
+  /** They are out of the room, and written down. */
+  release(char: string): void {
+    const id = this.owner.get(char); this.playing.delete(char); this.owner.delete(char); const d = id && this.desks.get(id); if (d && --d.users <= 0) this.desks.delete(id)
+  }
+  /** Write a character down, with the strongbox. One write at a time for each account; whatever happens meanwhile goes in the next. */
+  save(char: string, p: Profile, done: boolean): void {
+    const id = this.owner.get(char), d = id && this.desks.get(id)?.now; if (!d) return
+    d.dirty.set(char, p); if (done) d.done.add(char); d.job ??= this.write(id, d).finally(() => { d.job = null; if (d.dirty.size) this.save(...[...d.dirty].map(([c, q]) => [c, q, d.done.has(c)] as const)[0]!) })
+  }
+  private async write(id: string, d: Desk): Promise<void> {
+    while (d.dirty.size) {
+      const bank = structuredClone({ items: d.bank.items, gold: d.bank.gold, mats: d.bank.mats }), people = [...d.dirty].map(([c, p]) => ({ id: c, profile: structuredClone(p) })), gone = [...d.done]; d.dirty.clear(); d.done.clear()
+      for (let n = 0; ; n++) try { await this.store.keep(id, bank, people); break } catch (e) { if (n >= 5) { console.error('could not save an account:', (e as Error).message); break } await new Promise(r => setTimeout(r, this.pause * 2 ** n)) }
+      for (const c of gone) this.release(c)
+    }
+  }
+  /** Everything handed over so far is written, or has been given up on. */
+  async settled(): Promise<void> { await Promise.all([...this.desks.values()].map(d => d.now?.job)) }
 }

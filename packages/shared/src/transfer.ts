@@ -4,6 +4,8 @@ import { BASES, CLASSES, DEBTORS, ENEMIES, GUILDS, STAT_LABEL } from './content.
 import type { ClassId, DebtorId, EnemyId, GuildId, Mods, Rarity, StatKey } from './content.ts'
 import { newProfile, STASH_MAX } from './profile.ts'
 import type { Item, Profile } from './profile.ts'
+import { BANK_GOLD, BANK_MAX } from './bank.ts'
+import type { Bank } from './bank.ts'
 import { TREE } from './tree.ts'
 import { MAT_IDS } from './wild.ts'
 import type { Mats } from './wild.ts'
@@ -42,6 +44,11 @@ export function cleanProfile(v: unknown): Profile | null {
   const g = obj(r.grudge); if (has(ENEMIES, g.kind)) p.grudge = { kind: g.kind as EnemyId, level: whole(g.level, 1, 999), depth: whole(g.depth, 1, 999), name: text(g.name, 40), gear: items(g.gear, 12) }
   p.mats = cleanMats(r.mats)
   return p
+}
+/** What is in a strongbox, checked the same way. */
+export function cleanBank(v: unknown): Bank {
+  const r = obj(v), tag = Math.floor(Math.random() * 1e9).toString(36)
+  return { items: list(r.items, BANK_MAX).map((q, i) => cleanItem(q, `b${tag}${i}`)).filter((i): i is Item => !!i), gold: whole(r.gold, 0, BANK_GOLD), mats: cleanMats(r.mats), rev: 0 }
 }
 export interface Carried { depth: number; sack: Mats; pack: Item[]; purse: number; hp: number }
 export function cleanCarried(v: unknown, deepest: number, max: number): Carried | null {
