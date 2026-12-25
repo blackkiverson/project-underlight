@@ -10,6 +10,8 @@ kill_timeout = "10s"
   HOST = "0.0.0.0"
   PORT = "8080"
   ORIGINS = "https://blackkiverson.github.io"
+  # where accounts live; the key that opens it is a Fly secret, SUPABASE_SECRET_KEY
+  SUPABASE_URL = "https://kkbqrwbpekquliifmpij.supabase.co"
 
 [http_service]
   internal_port = 8080

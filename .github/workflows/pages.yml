@@ -17,6 +17,7 @@ jobs:
       - run: npm run build
         env:
           VITE_GAME_SERVER: wss://project-underlight.fly.dev
+          VITE_ACCOUNTS: '1'
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with: { path: packages/client/dist }
