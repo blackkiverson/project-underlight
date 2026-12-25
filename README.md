@@ -62,3 +62,11 @@ Every push to `main` runs the tests, builds and publishes to GitHub Pages (`.git
 
 ## Characters and moving them
 `store.ts` keeps up to eight characters, one storage entry each. A character moves as a gzipped code, alone or after the `#` of a link. `shared/transfer.ts` rebuilds it field by field and trusts nothing in it. That guards the page, not fairness: people can still edit their own saves, so online play must keep characters on the server.
+
+## Playing together (test)
+`npm run online` starts the game server on this computer, port 5210. Then choose Play together in the menu. It is hidden on the public site until there is a hosted server.
+- `server/src/room.ts` runs one shared floor at 60 steps a second with the ordinary rules, and has no idea what a socket is, so tests drive it directly. `server/src/index.ts` adds connections, room codes and the clock.
+- `shared/wire.ts` is what travels: six numbers per input one way, only what changed the other way, 20 times a second.
+- `client/src/net.ts` moves your own character at once, replays anything the server has not confirmed, and shows everything else slightly late. `LAGS` holds the pretend distances.
+- `shared/acts.ts` is every menu change you can make underground. Alone it runs on the spot; online it is sent as an order.
+- Characters are copies and nothing is saved. Real online characters must live on the server.

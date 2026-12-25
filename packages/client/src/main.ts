@@ -1,15 +1,17 @@
 import '@fontsource/jersey-10/400.css'
 import { fill } from './screen.ts'
-import { incoming, record, title } from './menu.ts'
+import { incoming, invited, record, title } from './menu.ts'
 import { all, hold, put, unpack } from './store.ts'
 import type { Run } from './store.ts'
+import { Net } from './net.ts'
+import type { Lag } from './net.ts'
 import { drop, lift, step as loading } from './curtain.ts'
 import { keepPrefs, prefs } from './prefs.ts'
 import '@fontsource/alegreya-sans/400.css'
 import '@fontsource/alegreya-sans/700.css'
 import './style.css'
-import { retrain, CLASSES, DEBTORS, ENEMIES, GAME_TITLE, reachable, makePlayer, makeWorld, newProfile, noInput, NPCS, refresh, revive, spawn, step } from '@underlight/shared'
-import type { ClassId, Enemy, Input, Player, Profile, World } from '@underlight/shared'
+import { canFree, perform, retrain, CLASSES, DEBTORS, ENEMIES, GAME_TITLE, reachable, makePlayer, makeWorld, newProfile, noInput, NPCS, refresh, revive, spawn, step } from '@underlight/shared'
+import type { Act, ClassId, Enemy, Input, Player, Profile, World } from '@underlight/shared'
 import { heroSprite, Renderer } from './render.ts'
 import { lookOf, starterLook } from './figures.ts'
 import { portrait } from './portrait.ts'
@@ -20,13 +22,15 @@ import { applyVolume, playing, score, sound, volume } from './sound.ts'
 import { areaOf } from './dungeon.ts'
 
 document.title = GAME_TITLE
-const ME = 'local'
+let ME = 'local'
+/** Set while playing on a server, which then owns the world. */
+let net: Net | null = null
 let live = false, seed = 1
 /** The floor left behind an open gate, and where you were standing. */
 let gate: { world: World; seed: number; x: number; y: number; burden: boolean; spared: boolean } | null = null
 let warned = false
 const save = () => {
-  if (!live) return
+  if (!live || net) return
   const at = world.depth ? { world, seed, x: me.x, y: me.y, burden: me.burden, spared: me.spared } : gate
   const run: Run | null = me.dead ? null : at ? { depth: at.world.depth, seed: at.seed, pack: me.pack, purse: me.purse, hp: me.hp / me.s.maxHp, town: !world.depth, x: at.x, y: at.y, burden: at.burden, spared: at.spared, enemies: at.world.enemies, drops: at.world.drops, debtor: at.world.debtor, nextId: at.world.nextId, born: at.world.born } : me.pack.length ? { depth: 0, pack: me.pack, purse: 0, hp: 1 } : null
   if (put(me.p, run)) record(me.p); else if (!warned) { warned = true; ui.say('This browser is not letting the game save.', 'bad') }
@@ -63,17 +67,29 @@ ui.flip = flip
 const touch = new Touch(cv, () => CLASSES[me.p.cls].skills, (x, y) => { if (ui.panel !== 'none') ui.close(); else take = view.labelAt(x, y, 9) || take }, on => { ui.touch = view.touch = on; view.size(); view.mouse = [-99, -99]; if (ui.panel === 'gear' || ui.panel === 'help') ui.open(ui.panel) })
 ui.touch = view.touch = touch.on; view.size()
 ui.world = world; ui.me = me
+/** Join a shared floor with a copy of a character. Nothing that happens there is saved. */
+const together = async (p: Profile, code: string, depth: number, lag: Lag): Promise<string | null> => {
+  const n = new Net(lag)
+  n.onFloor = w => { net = n; ME = n.id; me = n.me; me.filter = prefs.names; live = true; gate = null; ui.solo = false; ui.act = act; const first = ui.panel === 'title'; enter(w); if (ui.panel === 'dead' || first) ui.open('none'); if (first) ui.say(`Room ${n.code}. Others can join with that code.`, 'good'); else ui.say(`Floor ${w.depth}.`) }
+  n.onProfile = () => { if (net === n && ui.panel === 'gear') ui.open('gear') }
+  n.onEnd = why => { if (net === n) { ui.leave(); ui.say(why, 'bad') } }
+  return n.join(p, code, depth)
+}
+/** Menu orders go to the server. Anything that only touches your own things is shown at once. */
+const act = (a: Act): boolean => { if (!net || me.dead) return false; if (a.do === 'settle' && a.free && !canFree(me, a.id)) return false; const ok = a.do === 'settle' || perform(world, me, a); if (ok) net.act(a); return ok }
+const alone = ui.act
 /** The front of the game, before a character is chosen and after leaving one. */
-const front = () => { const wide = () => { if (touch.on) void fill(); hold() }; title(ui, { begin: (c, n) => { wide(); begin(newProfile(c, n)) }, resume: s => { wide(); begin(s.p, s.run) } }) }
+const front = () => { const wide = () => { if (touch.on) void fill(); hold() }; title(ui, { begin: (c, n) => { wide(); begin(newProfile(c, n)) }, resume: s => { wide(); begin(s.p, s.run) }, together: (p, code, depth, lag) => { wide(); return together(p, code, depth, lag) } }) }
 /** A character arriving in the link. It is only offered, never added without a yes. */
 const arrive = async () => {
+  if (location.hash.startsWith('#r=') && !live) { const code = location.hash.slice(3, 11); history.replaceState(null, '', location.pathname + location.search); invited(ui, code); return }
   if (!location.hash.startsWith('#c=')) return
   const code = decodeURIComponent(location.hash.slice(3)); history.replaceState(null, '', location.pathname + location.search)
   if (live) { ui.say('Leave to the main menu first, then open that link again.', 'bad'); return }
   incoming(ui, await unpack(code))
 }
 addEventListener('hashchange', () => void arrive())
-ui.leave = () => { save(); live = false; gate = null; me = makePlayer(ME, newProfile('bulwark', '')); enter(makeWorld(0, 1, [me])); front() }
+ui.leave = () => { save(); if (net) { net.close(); net = null; ME = 'local'; ui.solo = true; ui.act = alone; ui.net('') } live = false; gate = null; me = makePlayer(ME, newProfile('bulwark', '')); enter(makeWorld(0, 1, [me])); front() }
 document.getElementById('ui')!.addEventListener('click', e => { if ((e.target as HTMLElement).closest('.fill')) void fill() })
 
 const keys = new Set<string>(), once = new Set<string>()
@@ -150,6 +166,12 @@ function conduct(dt: number) {
   score({ mode: dread > 0 ? 'overdue' : boss ? 'boss' : 'dungeon', mood: { area, heat, kind, solo: false } }, quiet)
 }
 
+/** What the server needs to know differently: which item you meant, and that there is no gate home here. */
+const online = (i: Input): Input => {
+  if (i.recall && once.has('KeyT')) ui.say('Gates home are not part of the online test.')
+  i.recall = false; if (i.interact) { const at = reachable(world, me); if (at?.kind === 'item') { i.take = at.drop.id; i.interact = false } }
+  return i
+}
 let last = performance.now(), acc = 0
 const DT = 1 / 60
 function frame(now: number) {
@@ -157,16 +179,17 @@ function frame(now: number) {
   const dt = Math.min(.1, (now - last) / 1000); last = now
   if (held > 1) { held--; return }
   if (held) { // drawn behind the loading screen, and nothing moves until it lifts
-    view.draw(world, ME, 0, null); ui.frame(''); conduct(dt); acc = 0; once.clear()
+    net?.frame(0); view.draw(world, ME, 0, null); ui.frame(''); conduct(dt); acc = 0; once.clear()
     if (performance.now() - since > 450) { held = 0; last = performance.now(); lift() }
     return
   }
   acc += dt
   // Solo play pauses behind panels. A room server would not.
   const paused = ui.solo && (world.depth > 0 && ui.panel !== 'none' && ui.panel !== 'dead' || ui.panel === 'pause' || ui.panel === 'settings')
-  while (acc >= DT) { acc -= DT; if (!paused) { step(world, { [ME]: read() }, DT); once.clear() } }
+  while (acc >= DT) { acc -= DT; if (net) { net.tick(online(read())); once.clear() } else if (!paused) { step(world, { [ME]: read() }, DT); once.clear() } }
   if (paused) once.clear()
-  const events = world.events; world.events = []
+  const events = net ? net.frame(dt) : world.events; world.events = []
+  if (net) ui.net(net.away ? 'Connection lost. Trying again' : `Room ${net.code} · ${net.people} here · ${Math.round(net.rtt)} ms`)
   for (const e of events) {
     view.event(e); sound(e)
     if (e.t === 'say') ui.say(e.text, e.tone)
@@ -177,7 +200,7 @@ function frame(now: number) {
     else if (e.t === 'debtor') { ui.held = e.id; ui.open('debtor') }
     else if (e.t === 'returned') ui.say(`${e.name} is dead. Your things are yours again.`, 'good')
     else if (e.t === 'descend') { go(world.depth + 1); break }
-    else if (e.t === 'dead') { save(); ui.dead(e.overdue, e.lost, e.gold, e.by, home) }
+    else if (e.t === 'dead') { save(); ui.dead(e.overdue, e.lost, e.gold, e.by, net ? () => { net?.rise(); ui.open('none') } : home) }
   }
   const n = world.depth ? undefined : nearNpc()
   if (ui.panel !== 'none' && touch.on) touch.clear()
@@ -194,4 +217,4 @@ async function boot() {
   loading(1, 'Ready'); front(); await arrive(); last = performance.now(); requestAnimationFrame(frame); await breathe(); lift()
 }
 void boot()
-if (import.meta.env.DEV) Object.assign(window, { dev: { get world() { return world }, get me() { return me }, go, back, home, save, get gate() { return gate }, spawn: (k: Parameters<typeof spawn>[1], over = false) => spawn(world, k, me.x + 3, me.y, 1, over), ui, view, get music() { return playing() } } })
+if (import.meta.env.DEV) Object.assign(window, { dev: { get net() { return net }, get world() { return world }, get me() { return me }, go, back, home, save, get gate() { return gate }, spawn: (k: Parameters<typeof spawn>[1], over = false) => spawn(world, k, me.x + 3, me.y, 1, over), ui, view, get music() { return playing() } } })

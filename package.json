@@ -9,9 +9,10 @@
     "dev": "npm run dev -w @underlight/client",
     "build": "npm run typecheck && npm run build -w @underlight/client",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test packages/shared/test/*.test.ts",
+    "test": "node --test packages/*/test/*.test.ts",
     "balance": "node packages/shared/test/balance.ts",
-    "dev:phone": "npm run dev:phone -w @underlight/client"
+    "dev:phone": "npm run dev:phone -w @underlight/client",
+    "online": "npm start -w @underlight/server"
   },
   "devDependencies": {
     "typescript": "^7.1.2",

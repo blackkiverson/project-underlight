@@ -474,6 +474,10 @@ export class Renderer {
       R(c, lx, ly, lw, 13, over ? '#3a3158' : '#120e20'); c.strokeStyle = col; c.lineWidth = 1; c.strokeRect(lx + .5, ly + .5, lw - 1, 12); c.fillStyle = over ? '#ffffff' : col; c.fillText(n, lx + lw / 2, ly + 10)
     }
     for (const e of w.enemies) if (e.title && vis(e.x, e.y)) { const X = Math.round(e.x * T + ox), Y = Math.round(e.y * T + oy - 66); for (const [t, y, col] of [[e.title, 0, '#ff6b84'], ['wearing your things', 11, '#e9d8c8']] as const) { c.fillStyle = '#1a0510'; for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) c.fillText(t, X + a, Y + y + b); c.fillStyle = col; c.fillText(t, X, Y + y) } }
+    for (const p of Object.values(w.players)) if (p.id !== me && vis(p.x, p.y)) {
+      const X = Math.round(p.x * T + ox), Y = Math.round(p.y * T + oy - (p.dead ? 24 : 54)), t = p.dead ? `${p.p.name}, down` : p.p.name; c.font = '13px "Jersey 10"'; c.fillStyle = '#120e20'; for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) c.fillText(t, X + a, Y + b); c.fillStyle = CLASSES[p.p.cls].colour; c.fillText(t, X, Y)
+      if (!p.dead) { R(c, X - 13, Y + 3, 26, 4, '#120e20'); R(c, X - 12, Y + 4, 24 * Math.max(0, Math.min(1, p.hp / p.s.maxHp)), 2, '#d8485c') }
+    }
     for (const t of this.texts) { t.t += dt; if (t.t > .8) continue; c.font = `${t.big ? 17 : 13}px "Jersey 10"`; const X = Math.round(t.x * T + ox), Y = Math.round(t.y * T + oy - Math.max(0, t.t) * 22); c.fillStyle = '#1a1426'; for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) c.fillText(t.s, X + a, Y + b); c.fillStyle = t.col; c.fillText(t.s, X, Y) }
     this.texts = this.texts.filter(t => t.t < .8)
   }

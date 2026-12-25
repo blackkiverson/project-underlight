@@ -42,7 +42,8 @@ export interface Wave { x: number; y: number; dx: number; dy: number; left: numb
 export interface Burst { stun?: number; push?: number; after?: Skill['after']; style: 'blood' | 'seed' | 'tide' | SkyStyle; t: number; total: number; sx: number; sy: number; x: number; y: number; r: number; power: number; element: Element; owner: string; hex?: Skill['hex'] }
 export interface Shot { /** Turns after the nearest player, this many radians a second. */ seek?: number; look?: EnemyAttack['look']; bounce?: number; returns?: boolean; back?: boolean; hex: Skill['hex']; x: number; y: number; vx: number; vy: number; life: number; r: number; element: Element; mine: boolean; owner: string; dmg: number; power: number; gamble: number; level: number; overdue: boolean; hits: Set<number> }
 export interface Drop { id: number; x: number; y: number; gold: number; item: Item | null; t: number }
-export type GameEvent =
+/** `by`: the player whose own action caused it, if one did. */
+export type GameEvent = { by?: string } & (
   | { t: 'dmg'; x: number; y: number; n: number; crit: boolean; mark: 'weak' | 'resist' | ''; mine: boolean }
   | { t: 'fx'; kind: 'cone' | 'nova' | 'dash' | 'burst' | 'blood' | 'seed' | 'tide' | SkyStyle; style?: string; x: number; y: number; ax: number; ay: number; r: number; arc: number; element: Element }
   | { t: 'say'; who: string; text: string; tone: 'plain' | 'good' | 'bad' }
@@ -52,9 +53,9 @@ export type GameEvent =
   | { t: 'ting'; x: number; y: number } | { t: 'snared'; x: number; y: number } | { t: 'stalk'; x: number; y: number }
   | { t: 'level'; who: string } | { t: 'overdue'; name: string } | { t: 'nearmiss'; x: number; y: number }
   | { t: 'dead'; who: string; overdue: boolean; lost: Item[]; gold: number; by: string }
-  | { t: 'home'; who: string; items: number; gold: number } | { t: 'descend' } | { t: 'debtor'; id: DebtorId } | { t: 'beam'; x: number; y: number } | { t: 'returned'; name: string } | { t: 'pickup'; item: Item | null } | { t: 'swing' }
+  | { t: 'home'; who: string; items: number; gold: number } | { t: 'descend' } | { t: 'debtor'; id: DebtorId } | { t: 'beam'; x: number; y: number } | { t: 'returned'; name: string } | { t: 'pickup'; item: Item | null } | { t: 'swing' })
 
-export interface World { seed: number; depth: number; map: GameMap; rng: Rng; time: number; players: Record<string, Player>; enemies: Enemy[]; shots: Shot[]; zones: Zone[]; bursts: Burst[]; waves: Wave[]; hazards: Hazard[]; drops: Drop[]; events: GameEvent[]; nextId: number
+export interface World { seed: number; depth: number; map: GameMap; rng: Rng; time: number; players: Record<string, Player>; enemies: Enemy[]; shots: Shot[]; zones: Zone[]; bursts: Burst[]; waves: Wave[]; hazards: Hazard[]; drops: Drop[]; events: GameEvent[]; nextId: number; /** Online: creatures left on the whole floor, not only those near you. */ left?: number
   /** How many creatures the floor began with. They hold ids 1 to this. */ born: number; /** Who is being held here. */ debtor: DebtorId | null }
 
 export function makePlayer(id: string, p: Profile): Player {
@@ -72,7 +73,7 @@ export function makeWorld(depth: number, seed: number, players: Player[]): World
   const rng: Rng = { s: seed }
   const map = depth === 0 ? makeCity(players[0]?.p.folk) : makeDungeon(rng, depth)
   const w: World = { seed, depth, map, rng, time: 0, players: {}, enemies: [], shots: [], zones: [], bursts: [], waves: [], hazards: [], drops: [], events: [], nextId: 1, born: 0, debtor: null }
-  players.forEach((pl, i) => { pl.x = map.start[0] + (i % 3) * .7; pl.y = map.start[1] + Math.floor(i / 3) * .7; pl.tile = -1; pl.recall = 0; pl.channel = 0; pl.blood = 0; pl.drain = []; pl.dash = 0; pl.dashSkill = null; pl.air = null; pl.blitz = null; pl.block = false; pl.stam = stamMax(pl.p); pl.guardDown = 0; pl.snared = 0; pl.spared = false; w.players[pl.id] = pl })
+  players.forEach((pl, i) => arrive(w, pl, i))
   if (depth > 0) {
     const overdraft = players.some(pl => pl.s.keys.has('overdraft'))
     const chance = overdueChance(depth) * (overdraft ? 3 : 1)
@@ -90,6 +91,11 @@ export function makeWorld(depth: number, seed: number, players: Player[]): World
     if (g?.depth === depth) { const e = spawn(w, g.kind, map.exit[0] + 1.6, map.exit[1] + 1, level, true); e.title = g.name; if (solidAt(map, e.x, e.y)) { e.x = map.exit[0]; e.y = map.exit[1] } }
   }
   return w
+}
+/** Put a player at the start of a floor, ready to move. */
+export function arrive(w: World, pl: Player, i = 0): void {
+  pl.x = w.map.start[0] + (i % 3) * .7; pl.y = w.map.start[1] + Math.floor(i / 3) * .7; pl.tile = -1
+  pl.recall = 0; pl.channel = 0; pl.blood = 0; pl.drain = []; pl.dash = 0; pl.dashSkill = null; pl.air = null; pl.blitz = null; pl.block = false; pl.stam = stamMax(pl.p); pl.guardDown = 0; pl.snared = 0; pl.spared = false; w.players[pl.id] = pl
 }
 export const overdueChance = (depth: number) => Math.min(OVERDUE.maxChance, OVERDUE.baseChance + OVERDUE.perDepth * (depth - 1))
 
@@ -473,7 +479,7 @@ export function step(w: World, inputs: Record<string, Input>, dt: number): void 
   const players = Object.values(w.players)
   for (const pl of players) {
     if (pl.dead) continue
-    const inp = inputs[pl.id] ?? noInput(), s = pl.s, tick = (v: number) => Math.max(0, v - dt)
+    const mark = w.events.length, own = !pl.blitz, inp = inputs[pl.id] ?? noInput(), s = pl.s, tick = (v: number) => Math.max(0, v - dt)
     pl.cds = pl.cds.map(tick); pl.swing = tick(pl.swing); pl.iframes = tick(pl.iframes); pl.hurt = tick(pl.hurt); pl.dodgeCd = tick(pl.dodgeCd); pl.snared = tick(pl.snared); pl.guardDown = tick(pl.guardDown); pl.stamWait = tick(pl.stamWait)
     if (pl.comboT > 0 && (pl.comboT = tick(pl.comboT)) === 0) pl.combo = 0
     const full = stamMax(pl.p), up = inp.block && full > 0 && w.depth > 0 && pl.guardDown <= 0 && pl.swing <= 0 && pl.dash <= 0 && !pl.air && !pl.blitz && !pl.channel
@@ -539,6 +545,7 @@ export function step(w: World, inputs: Record<string, Input>, dt: number): void 
       const tile = Math.floor(pl.y) * w.map.w + Math.floor(pl.x)
       if (tile !== pl.tile) { pl.tile = tile; pl.field = flow(w.map, Math.floor(pl.x), Math.floor(pl.y), w.enemies.some(e => e.hunting) ? 400 : 26) }
     }
+    if (own) for (let i = mark; i < w.events.length; i++) w.events[i]!.by = pl.id
   }
   const alive = players.filter(p => !p.dead)
   for (const b of w.bursts) {
@@ -628,7 +635,7 @@ export function step(w: World, inputs: Record<string, Input>, dt: number): void 
       if (pl.dead || d.item) continue
       const dx = pl.x - d.x, dy = pl.y - d.y, dist = Math.hypot(dx, dy)
       if (dist < 2) { d.x += dx / dist * 7 * dt || 0; d.y += dy / dist * 7 * dt || 0 }
-      if (dist < .4) { pl.purse += d.gold; d.t = -1; w.events.push({ t: 'pickup', item: d.item }); break }
+      if (dist < .4) { pl.purse += d.gold; d.t = -1; w.events.push({ t: 'pickup', item: d.item, by: pl.id }); break }
     }
   }
   w.drops = w.drops.filter(d => d.t >= 0)

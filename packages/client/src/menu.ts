@@ -1,5 +1,5 @@
 // The main menu, its pages, the pause menu and the settings they share.
-import { CLASSES, ENEMIES, GAME_TITLE, GUILDS, guildRank, xpFor } from '@underlight/shared'
+import { newProfile, CLASSES, ENEMIES, GAME_TITLE, GUILDS, guildRank, xpFor } from '@underlight/shared'
 import type { ClassId, GuildId, Profile } from '@underlight/shared'
 import { esc } from './ui.ts'
 import type { UI } from './ui.ts'
@@ -11,6 +11,8 @@ import { canFill, fill, HOME_STEPS } from './screen.ts'
 import { keepPrefs, prefs } from './prefs.ts'
 import { all, linkFor, pack, put, remove, SLOTS_MAX, unpack } from './store.ts'
 import type { Saved } from './store.ts'
+import { LAGS, ONLINE } from './net.ts'
+import type { Lag } from './net.ts'
 
 // ---- records: every character played on this device
 interface Mark { born: number; name: string; cls: ClassId; level: number; deepest: number; slain: number }
@@ -42,11 +44,11 @@ export function bindSettings(ui: UI, again: () => void): void {
 }
 
 // ---- the main menu
-export interface Start { begin: (cls: ClassId, name: string) => void; resume: (s: Saved) => void }
-type Page = 'main' | 'chars' | 'move' | 'new' | 'guilds' | 'board' | 'friends' | 'shop' | 'settings' | 'help'
-const NAV: [Page, string][] = [['new', 'Begin'], ['chars', 'Characters'], ['guilds', 'Guilds'], ['board', 'Leaderboard'], ['friends', 'Friends'], ['shop', 'Shop'], ['settings', 'Settings'], ['help', 'How to play']]
+export interface Start { begin: (cls: ClassId, name: string) => void; resume: (s: Saved) => void; /** Resolves to what went wrong, or null. */ together: (p: Profile, code: string, depth: number, lag: Lag) => Promise<string | null> }
+type Page = 'main' | 'chars' | 'move' | 'new' | 'together' | 'guilds' | 'board' | 'friends' | 'shop' | 'settings' | 'help'
+const NAV: [Page, string][] = [['new', 'Begin'], ['chars', 'Characters'], ...(ONLINE ? [['together', 'Play together'] as [Page, string]] : []), ['guilds', 'Guilds'], ['board', 'Leaderboard'], ['friends', 'Friends'], ['shop', 'Shop'], ['settings', 'Settings'], ['help', 'How to play']]
 const LATER = new Set<Page>(['friends', 'shop'])
-let page: Page = 'main', cls: ClassId = 'bulwark', now: Start, figure = 0, cast: Saved[] = [], moving: Saved | null = null, sure = 0, offer: Saved | null = null, note = ''
+let page: Page = 'main', cls: ClassId = 'bulwark', now: Start, figure = 0, cast: Saved[] = [], moving: Saved | null = null, sure = 0, offer: Saved | null = null, note = '', room = '', who1 = '', deep = 1, far = 0, busy = false
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 
 export function title(ui: UI, s: Start): void { now = s; page = 'main'; clear(); show(ui) }
@@ -56,9 +58,31 @@ const clear = () => { sure = 0; offer = null; note = '' }
 /** A character that came in a link or a code. Null means it could not be read. */
 export function incoming(ui: UI, s: Saved | null): void { page = 'chars'; clear(); offer = s; if (!s) note = 'That code is damaged or incomplete. Copy the whole thing and try again.'; show(ui) }
 
+/** Someone sent a room code in a link. */
+export function invited(ui: UI, code: string): void { if (!ONLINE) return; page = 'together'; clear(); room = code.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); show(ui) }
+function togetherHTML(): string {
+  const kinds = Object.keys(CLASSES) as ClassId[], pickOf = (v: string, t: string) => `<option value="${v}" ${v === who1 ? 'selected' : ''}>${t}</option>`
+  return `<h2>Play together <small>test</small></h2><p>Up to four players on one floor. It uses a copy of your character: nothing you win, lose or change here is saved.</p>
+    <div class="form"><label>Play as <select data-w="who">${cast.map(s => pickOf(String(s.p.born), `${esc(s.p.name)}, level ${s.p.level} ${CLASSES[s.p.cls].name}`)).join('')}${kinds.map(k => pickOf(k, `New ${CLASSES[k].name}`)).join('')}</select></label>
+    <label>Pretend distance to the server <select data-w="far">${LAGS.map((l, i) => `<option value="${i}" ${i === far ? 'selected' : ''}>${l.name}${l.rtt ? `, about ${l.rtt} ms` : ''}</option>`).join('')}</select></label></div>
+    <div class="ways"><section><h3>Open a room</h3><label>Floor <select data-w="deep">${Array.from({ length: 16 }, (_, i) => `<option ${i + 1 === deep ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label><button class="${room ? '' : 'main'}" data-open ${busy ? 'disabled' : ''}>Open</button></section>
+    <form class="joinf"><h3>Join a room</h3><label>Code <input maxlength="4" value="${esc(room)}" autocomplete="off" autocapitalize="characters" spellcheck="false" size="6"></label><button class="${room ? 'main' : ''}" ${busy ? 'disabled' : ''}>Join</button></form></div>
+    <p class="${note ? 'warn' : 'note'}" role="status">${note || 'To try it alone, open the game in two windows side by side. A window that is covered or minimised stops playing.'}</p>`
+}
+function bindTogether(ui: UI): void {
+  const pick = (k: string) => ui.box.querySelector<HTMLSelectElement>(`[data-w=${k}]`)!, f = ui.box.querySelector<HTMLFormElement>('.joinf')!, field = f.querySelector('input')!
+  const keep = () => { who1 = pick('who').value; far = +pick('far').value; deep = +pick('deep').value; room = field.value.toUpperCase().trim() }
+  const go = async (code: string) => {
+    keep(); const s = cast.find(q => String(q.p.born) === who1), p = s ? structuredClone(s.p) : newProfile(who1 as ClassId, CLASSES[who1 as ClassId].name)
+    busy = true; note = ''; show(ui); const why = await now.together(p, code, deep, LAGS[far]!); busy = false; if (why) { note = why; if (ui.panel === 'title') show(ui) } else room = ''
+  }
+  ui.on('[data-open]', () => void go('')); f.onsubmit = e => { e.preventDefault(); keep(); if (room.length === 4) void go(room); else { note = 'A room code has four letters.'; show(ui) } }
+}
+
 function pageHTML(ui: UI): string {
   const p = cast[0]?.p, c = CLASSES[cls]
   if (page === 'chars') return charsHTML()
+  if (page === 'together') return togetherHTML()
   if (page === 'move') return `<h2>Move ${esc(moving!.p.name)}</h2><p>Open the link on your other device and ${esc(moving!.p.name)} will be waiting there, with all their gear, gold and web. This device keeps its own copy, and from then on the two are separate.</p><div class="acts"><button class="main" data-share="link">Copy link</button><button data-share="code">Copy code</button>${'share' in navigator && ui.touch ? '<button data-share="send">Send link</button>' : ''}</div><textarea readonly rows="4" aria-label="Character code">Packing</textarea><p class="said" role="status">${note}</p><p class="note"><b>Playing from an iPhone Home Screen icon?</b> A link opens in Safari instead. Copy the code, open the game from its icon, go to Characters and paste it there.</p><p class="note">Anyone with the link or code can load a copy of this character. A floor in progress starts afresh on the other side.</p>`
   if (page === 'new') return `<h2>Choose who you are</h2><div class="classes" role="radiogroup" aria-label="Class">${(Object.keys(CLASSES) as ClassId[]).map(k => `<button role="radio" aria-checked="${k === cls}" class="cls" data-c="${k}" style="--c:${CLASSES[k].colour}"><canvas width="48" height="54"></canvas><b>${CLASSES[k].name}</b><small>${CLASSES[k].tag}</small></button>`).join('')}</div>
     <div class="about" style="--c:${c.colour}"><p>${c.blurb}</p><p class="passive">${c.passive}</p><p class="note">Uses ${ui.list([...c.trained.weapon, ...c.trained.off])}. Trained in ${ui.list(c.trained.armour)}.</p><ul>${c.skills.map((k, i) => `<li><kbd>${['LMB', 'Q', 'E', 'R'][i]}</kbd><b>${k.name}</b> ${k.text}</li>`).join('')}</ul></div>
@@ -112,7 +136,7 @@ function show(ui: UI): void {
   const who = p ? lookOf(p) : starterLook(cls), main = page === 'main'
   ui.box.innerHTML = `<div class="front"><header><h1>${GAME_TITLE}</h1><p class="lede">The city is bright because something below it is owed. You are the one they send to pay.</p></header>${nav}</div>
     ${main ? `<div class="hero" style="--c:${CLASSES[who.cls].colour}"><canvas class="figure" width="${PORTRAIT.w}" height="${PORTRAIT.h}" role="img" aria-label="${CLASSES[who.cls].name}"></canvas><div class="plaque"><b>${p ? esc(p.name) : CLASSES[who.cls].name}</b><span>${p ? `Level ${p.level} ${CLASSES[p.cls].name}` : CLASSES[who.cls].tag}</span>${p ? `<small>${p.deepest ? `Deepest floor ${p.deepest}` : 'Has not gone down yet'}. ${plural(p.gold, 'gold').replace('golds', 'gold')}</small>` : ''}</div></div>${HOME_STEPS}` : `<div class="page"><button class="back">Back</button>${pageHTML(ui)}</div>`}`
-  ui.on('[data-m]', b => { page = b.dataset.m as Page; clear(); show(ui) }); ui.on('.back', () => menuBack(ui)); ui.on('.resume', () => now.resume(cast[0]!)); if (page === 'chars') bindChars(ui); if (page === 'move') bindMove(ui)
+  ui.on('[data-m]', b => { page = b.dataset.m as Page; clear(); show(ui) }); ui.on('.back', () => menuBack(ui)); ui.on('.resume', () => now.resume(cast[0]!)); if (page === 'chars') bindChars(ui); if (page === 'move') bindMove(ui); if (page === 'together') bindTogether(ui)
   if (page === 'settings') bindSettings(ui, () => show(ui))
   if (page === 'new') {
     ui.box.querySelectorAll<HTMLElement>('.cls').forEach(b => b.querySelector('canvas')!.getContext('2d')!.drawImage(heroSprite(b.dataset.c as ClassId), -14, -12))
@@ -127,8 +151,8 @@ function show(ui: UI): void {
 // ---- Esc
 export function pause(ui: UI, leave: () => void): void {
   const me = ui.me, p = me.p, w = ui.world, b = p.bounty, deep = w.depth > 0
-  ui.box.innerHTML = `<h2>${ui.solo ? 'Paused' : 'Menu'}</h2><p class="where2">${deep ? `Floor ${w.depth}, ${w.enemies.length} left` : 'Lanternreach'}${ui.solo ? '' : '. The world does not wait: others are playing'}</p>
-    <div class="pm"><nav><button class="main" data-p="none">Resume</button><button data-p="gear">Gear</button><button data-p="web">The Web${p.points > 0 ? ` <em>${p.points}</em>` : ''}</button><button data-p="settings">Settings</button><button data-p="help">How to play</button><button data-leave>Save and leave</button></nav>
+  ui.box.innerHTML = `<h2>${ui.solo ? 'Paused' : 'Menu'}</h2><p class="where2">${deep ? `Floor ${w.depth}, ${w.left ?? w.enemies.length} left` : 'Lanternreach'}${ui.solo ? '' : '. The world does not wait: others are playing'}</p>
+    <div class="pm"><nav><button class="main" data-p="none">Resume</button><button data-p="gear">Gear</button><button data-p="web">The Web${p.points > 0 ? ` <em>${p.points}</em>` : ''}</button><button data-p="settings">Settings</button><button data-p="help">How to play</button><button data-leave>${ui.solo ? 'Save and leave' : 'Leave the room'}</button></nav>
     <div class="sum"><h3>${esc(p.name)}</h3><p>Level ${p.level} ${CLASSES[p.cls].name}</p><div class="xpb"><i style="width:${p.xp / xpFor(p.level) * 100}%"></i></div><dl><div><dt>Life</dt><dd>${Math.ceil(me.hp)} of ${me.s.maxHp}</dd></div><div><dt>Gold</dt><dd>${p.gold}</dd></div>${deep ? `<div><dt>Carrying</dt><dd>${me.purse} gold, ${plural(me.pack.length, 'item')}</dd></div>` : ''}<div><dt>Deepest floor</dt><dd>${p.deepest || 'None yet'}</dd></div><div><dt>Guild</dt><dd>${p.guild ? GUILDS[p.guild].name : 'None'}</dd></div>${b ? `<div><dt>Bounty</dt><dd>${ENEMIES[b.enemy].name} ${b.done}/${b.need}</dd></div>` : ''}</dl><p class="note">${deep ? 'Leaving keeps this floor exactly as it is.' : 'Your progress is saved.'}</p></div></div>`
   ui.on('[data-p]', e => ui.open(e.dataset.p as 'none')); ui.on('[data-leave]', leave)
 }
