@@ -45,7 +45,8 @@ export interface Hazard { x: number; y: number; r: number; delay: number; wait: 
 export interface Wave { x: number; y: number; dx: number; dy: number; left: number; next: number; r: number; power: number; stun: number; push: number; element: Element; owner: string; hits: Set<number> }
 export interface Burst { stun?: number; push?: number; after?: Skill['after']; style: 'blood' | 'seed' | 'tide' | SkyStyle; t: number; total: number; sx: number; sy: number; x: number; y: number; r: number; power: number; element: Element; owner: string; hex?: Skill['hex'] }
 export interface Shot { /** Turns after the nearest player, this many radians a second. */ seek?: number; look?: EnemyAttack['look']; bounce?: number; returns?: boolean; back?: boolean; hex: Skill['hex']; x: number; y: number; vx: number; vy: number; life: number; r: number; element: Element; mine: boolean; owner: string; dmg: number; power: number; gamble: number; level: number; overdue: boolean; hits: Set<number> }
-export interface Drop { id: number; x: number; y: number; gold: number; item: Item | null; t: number }
+export interface Drop { id: number; x: number; y: number; gold: number; item: Item | null; t: number; /** Whose it is. Nobody else can see it or take it. Things put down on purpose have no owner. */ who?: string }
+export const mayTake = (pl: Player, d: Drop) => !d.who || d.who === pl.id
 /** `by`: the player whose own action caused it, if one did. */
 export type GameEvent = { by?: string } & (
   | { t: 'dmg'; x: number; y: number; n: number; crit: boolean; mark: 'weak' | 'resist' | ''; mine: boolean; /** Your screen already showed this landing. */ told?: boolean } | { t: 'touch'; x: number; y: number; element: Element }
@@ -255,7 +256,7 @@ function minion(w: World, from: Enemy, kind: EnemyId, x: number, y: number, size
 }
 
 function slay(w: World, killer: Player, e: Enemy): void {
-  const d = ENEMIES[e.kind], luck = luckOf(killer)
+  const d = ENEMIES[e.kind]
   if (d.splits && !e.minion) for (const s of [-1, 1]) minion(w, e, e.kind, e.x + s * .5, e.y + .1, .4)
   if (d.explodes) hazard(w, e, e.x, e.y, e.overdue ? 2.6 : e.minion ? 1.2 : 1.6, e.dmg * 1.3, 'fire', .65, 0)
   w.events.push({ t: 'fx', kind: 'burst', x: e.x, y: e.y, ax: 0, ay: 0, r: e.r * 2.5, arc: 0, element: d.attacks[0]!.element })
@@ -271,17 +272,21 @@ function slay(w: World, killer: Player, e: Enemy): void {
     if (ups) { refresh(pl); pl.hp = pl.s.maxHp; pl.focus = pl.s.maxFocus; w.events.push({ t: 'level', who: pl.id }) }
   }
   if (killer.s.keys.has('pyre')) { w.events.push({ t: 'boom', x: e.x, y: e.y, r: 1.8, element: 'fire' }); for (const o of w.enemies) if (o !== e && o.hp > 0 && Math.hypot(o.x - e.x, o.y - e.y) < 1.8 + o.r) { const n = Math.max(1, Math.round(Math.min(e.maxHp * .12, killer.s.power * 2) * resistance(ENEMIES[o.kind], 'fire'))); o.hp = Math.max(1, o.hp - n); o.flash = .12; w.events.push({ t: 'dmg', x: o.x, y: o.y - o.r * 2, n, crit: false, mark: '', mine: true }) } }
-  const drop = (gold: number, item: Item | null) => w.drops.push({ id: w.nextId++, x: e.x + between(w.rng, -.5, .5), y: e.y + between(w.rng, -.4, .4), gold, item, t: 0 })
+  const drop = (gold: number, item: Item | null, who?: string) => w.drops.push({ id: w.nextId++, x: e.x + between(w.rng, -.5, .5), y: e.y + between(w.rng, -.4, .4), gold, item, t: 0, ...(who ? { who } : {}) })
   if (e.loot) drop(e.loot, null)
-  if (e.title) for (const pl of Object.values(w.players)) if (pl.p.grudge?.name === e.title) { for (const it of pl.p.grudge.gear) drop(0, it); pl.p.grudge = null; w.events.push({ t: 'returned', name: e.title }) }
+  if (e.title) for (const pl of Object.values(w.players)) if (pl.p.grudge?.name === e.title) { for (const it of pl.p.grudge.gear) drop(0, it, pl.id); pl.p.grudge = null; w.events.push({ t: 'returned', name: e.title }) }
   if (e.kind === WILD_BOSS) for (const pl of Object.values(w.players)) if (!pl.dead) { pl.sack.relic = (pl.sack.relic ?? 0) + 3; w.events.push({ t: 'dug', x: pl.x, y: pl.y, kind: 'relic', n: 3 }) }
   if (e.minion) return
-  const greed = killer.s.keys.has('usury') ? 2 : 1
-  const rich = e.overdue || d.boss
-  const gold = int(w.rng, 2, 5) * (1 + e.level * .4) * (rich ? 10 : 1) * (killer.p.guild === 'ledger' ? 1.2 : 1) * greed
-  if (rich || rnd(w.rng) < (d.swarm ? .16 : .5)) drop(Math.round(gold), null)
-  if (rich) { drop(0, rollItem(w.rng, e.level, luck, 3, killer.p.cls)); drop(0, rollItem(w.rng, e.level, luck, 2, killer.p.cls)); drop(0, rollItem(w.rng, e.level, luck, 2, killer.p.cls)) }
-  else if (rnd(w.rng) < (d.swarm ? .022 : .12) * (1 + luck / 160) * (greed > 1 ? 1.5 : 1)) drop(0, rollItem(w.rng, e.level, luck, 0, killer.p.cls))
+  // everyone near enough rolls for themselves, whoever struck last: their own luck, their own class, their own things. Being down does not cost you your share.
+  const rich = e.overdue || d.boss, all = Object.values(w.players), more = 1 + Math.min(SCALE.crowdLootMax, SCALE.crowdLoot * (all.length - 1))
+  for (const pl of all) {
+    if (pl !== killer && Math.hypot(pl.x - e.x, pl.y - e.y) > SCALE.lootRange) continue
+    const luck = luckOf(pl), greed = pl.s.keys.has('usury') ? 2 : 1, find = (floor: 0 | 2 | 3) => drop(0, rollItem(w.rng, e.level, luck, floor, pl.p.cls), pl.id)
+    const gold = int(w.rng, 2, 5) * (1 + e.level * .4) * (rich ? 10 : 1) * (pl.p.guild === 'ledger' ? 1.2 : 1) * greed
+    if (rich || rnd(w.rng) < (d.swarm ? .16 : .5)) drop(Math.round(gold), null, pl.id)
+    if (rich) { find(3); find(2); find(2) }
+    else if (rnd(w.rng) < (d.swarm ? .022 : .12) * more * (1 + luck / 160) * (greed > 1 ? 1.5 : 1)) find(0)
+  }
 }
 
 function hurt(w: World, pl: Player, raw: number, level: number, by: Enemy | null, name: string, overdue: boolean, from: [number, number] | null = by ? [by.x, by.y] : null): void {
@@ -366,7 +371,7 @@ export function dropItem(w: World, pl: Player, from: Item[], id: string): boolea
 }
 /** What pressing the interact key would do from here. Items first, then people, then the stairs. */
 export function reachable(w: World, pl: Player): { kind: 'item'; drop: Drop } | { kind: 'debtor'; id: DebtorId } | { kind: 'lode'; lode: Lode } | { kind: 'exit' } | null {
-  const d = w.drops.filter(q => q.item && q.item.rarity >= pl.filter && Math.hypot(q.x - pl.x, q.y - pl.y) < 1.5).sort((a, b) => Math.hypot(a.x - pl.x, a.y - pl.y) - Math.hypot(b.x - pl.x, b.y - pl.y))[0]
+  const d = w.drops.filter(q => q.item && mayTake(pl, q) && q.item.rarity >= pl.filter && Math.hypot(q.x - pl.x, q.y - pl.y) < 1.5).sort((a, b) => Math.hypot(a.x - pl.x, a.y - pl.y) - Math.hypot(b.x - pl.x, b.y - pl.y))[0]
   if (d) return { kind: 'item', drop: d }
   if (w.debtor && Math.hypot(w.map.cell[0] - pl.x, w.map.cell[1] - pl.y) < 2) return { kind: 'debtor', id: w.debtor }
   const o = w.lodes.filter(q => q.left > 0 && Math.hypot(q.x - pl.x, q.y - pl.y) < 1.7).sort((a, b) => Math.hypot(a.x - pl.x, a.y - pl.y) - Math.hypot(b.x - pl.x, b.y - pl.y))[0]; if (o) return { kind: 'lode', lode: o }
@@ -404,7 +409,7 @@ export function settle(w: World, pl: Player, id: DebtorId, free: boolean): boole
     if (id === 'corin') pl.p.points -= 2
     pl.p.standing += 15
   } else {
-    const put = (gold: number, item: Item | null) => w.drops.push({ id: w.nextId++, x: w.map.cell[0] + .6, y: w.map.cell[1] + .8, gold, item, t: 0 })
+    const put = (gold: number, item: Item | null) => w.drops.push({ id: w.nextId++, x: w.map.cell[0] + .6, y: w.map.cell[1] + .8, gold, item, t: 0, who: pl.id })
     if (id === 'maren') put(0, rollItem(w.rng, Math.max(1, w.depth * 2), 60, 3, pl.p.cls)); if (id === 'orr') put(300 + pl.p.level * 60, null); if (id === 'pell') pl.p.points += 3
     if (id === 'wenna') { gainXp(pl.p, xpFor(pl.p.level) - pl.p.xp); w.events.push({ t: 'level', who: pl.id }) }
     if (id === 'ilse') for (let i = 0; i < 2; i++) put(0, rollItem(w.rng, Math.max(1, w.depth * 2), 60, 3, pl.p.cls))
@@ -611,7 +616,7 @@ export function step(w: World, inputs: Record<string, Input>, dt: number): void 
     if (w.depth) {
       if (inp.recall && pl.recall === 0) pl.recall = .001
       if (pl.recall > 0 && (pl.recall += dt) > 2.5) { pl.recall = 0; w.events.push({ t: 'home', who: pl.id, ...bankHaul(pl) }) }
-      if (inp.take) { const d = w.drops.find(q => q.id === inp.take && q.t >= .3); if (d && Math.hypot(d.x - pl.x, d.y - pl.y) < 3.5) take(w, pl, d); else if (d) w.events.push({ t: 'say', who: pl.id, text: 'Too far away.', tone: 'plain' }) }
+      if (inp.take) { const d = w.drops.find(q => q.id === inp.take && q.t >= .3 && mayTake(pl, q)); if (d && Math.hypot(d.x - pl.x, d.y - pl.y) < 3.5) take(w, pl, d); else if (d) w.events.push({ t: 'say', who: pl.id, text: 'Too far away.', tone: 'plain' }) }
       if (inp.interact) {
         const at = reachable(w, pl), boss = w.enemies.find(e => ENEMIES[e.kind].boss)
         if (at?.kind === 'item') take(w, pl, at.drop); else if (at?.kind === 'debtor') w.events.push({ t: 'debtor', id: at.id }); else if (at?.kind === 'lode') { if (pl.dig?.id !== at.lode.id) pl.dig = { id: at.lode.id, t: 0 } }
@@ -715,7 +720,7 @@ export function step(w: World, inputs: Record<string, Input>, dt: number): void 
     d.t += dt
     if (d.t < .4) continue
     for (const pl of alive) {
-      if (pl.dead || d.item) continue
+      if (pl.dead || d.item || !mayTake(pl, d)) continue
       const dx = pl.x - d.x, dy = pl.y - d.y, dist = Math.hypot(dx, dy)
       if (dist < 2) { d.x += dx / dist * 7 * dt || 0; d.y += dy / dist * 7 * dt || 0 }
       if (dist < .4) { pl.purse += d.gold; d.t = -1; w.events.push({ t: 'pickup', item: d.item, by: pl.id }); break }

@@ -94,6 +94,7 @@ export class Teller {
       let known = this.seen.get(kind); if (!known) this.seen.set(kind, known = new Set())
       const here = new Set<number>(), { still, live } = THINGS[kind]
       for (const o of w[kind] as (Enemy | Shot | Zone | Burst | Hazard | Drop)[]) {
+        if (kind === 'drops' && (o as Drop).who && (o as Drop).who !== me.id) continue
         const id = idOf(o), had = known.has(id), always = kind === 'enemies' && ((o as Enemy).warned || !!(o as Enemy).title)
         if (!always && Math.hypot(o.x - me.x, o.y - me.y) > (had ? LOSE : SEE)) continue
         here.add(id); const v = live.map(k => value(o as unknown as Obj, k)); if (!this.news(`t.${kind}.${id}`, v) && had) continue

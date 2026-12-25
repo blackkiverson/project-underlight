@@ -1,4 +1,4 @@
-import { CLASSES, DEBTORS, SHIELD, stamMax, ENEMIES, NPCS, RARITY_COLOUR, rnd, solidAt, WICK, MATS } from '@underlight/shared'
+import { fit, CLASSES, DEBTORS, SHIELD, stamMax, ENEMIES, NPCS, RARITY_COLOUR, rnd, solidAt, WICK, MATS } from '@underlight/shared'
 import { prefs } from './prefs.ts'
 import type { ClassId, DebtorId, Element, Enemy, GameEvent, GameMap, Prop, World } from '@underlight/shared'
 import { creature, DIRS, facing, FOLK, hero, person, towns } from './cast.ts'
@@ -277,8 +277,8 @@ export class Renderer {
     }
     for (const d of w.drops) {
       const b = Math.round(Math.abs(Math.sin(d.t * 3)) * 3), col = d.item ? ['#c9c4b4', '#7ecb7a', '#6db4ea', '#e9b44c', '#e2607f'][d.item.rarity]! : '#f0c94f'
-      list.push({ y: d.y, f: () => { shadow(d.x, d.y, 5); if (d.item) { stamp(get('chest', () => prop('chest', 0)), d.x, d.y, 3 - b); c.globalAlpha = .45; R(c, d.x * T + ox - 1, d.y * T + oy - 46, 2, 36, col); c.globalAlpha = 1 } else { disc(c, d.x * T + ox, d.y * T + oy - 3 - b, 3, 3, '#a87a24'); disc(c, d.x * T + ox, d.y * T + oy - 4 - b, 2.5, 2.5, col) } } })
-      if (d.item) glow.push([d.x, d.y - .5, col, 40])
+      list.push({ y: d.y, f: () => { shadow(d.x, d.y, 5); if (d.item) { stamp(get('chest', () => prop('chest', 0)), d.x, d.y, 3 - b); c.globalAlpha = fit(pl.p.cls, d.item) === 'no' ? 0 : .45; R(c, d.x * T + ox - 1, d.y * T + oy - 46, 2, 36, col); c.globalAlpha = 1 } else { disc(c, d.x * T + ox, d.y * T + oy - 3 - b, 3, 3, '#a87a24'); disc(c, d.x * T + ox, d.y * T + oy - 4 - b, 2.5, 2.5, col) } } })
+      if (d.item) glow.push([d.x, d.y - .5, col, fit(pl.p.cls, d.item) === 'no' ? 16 : 40])
     }
     for (const e of w.enemies) {
       if (!vis(e.x, e.y)) continue
@@ -479,10 +479,15 @@ export class Renderer {
     c.font = '13px "Jersey 10"'
     for (const d of w.drops) {
       if (!d.item || d.item.rarity < pl.filter || !vis(d.x, d.y, 10)) continue
-      const n = d.item.name + (d.item.forged ? ` +${d.item.forged}` : ''), lw = Math.ceil(c.measureText(n).width) + 8, lx = Math.round(d.x * T + ox - lw / 2); let ly = Math.round(d.y * T + oy - 27)
+      const n = d.item.name + (d.item.forged ? ` +${d.item.forged}` : ''), good = fit(pl.p.cls, d.item), tab = 13, lw = Math.ceil(c.measureText(n).width) + 8 + tab, lx = Math.round(d.x * T + ox - lw / 2); let ly = Math.round(d.y * T + oy - 27)
       for (let t = 0; t < 14 && this.labels.some(l => lx < l.x + l.w && lx + lw > l.x && ly < l.y + l.h && ly + 13 > l.y); t++) ly -= 14
-      const l = { x: lx, y: ly, w: lw, h: 13, id: d.id }, over = this.mouse[0] / this.scale >= lx && this.mouse[0] / this.scale < lx + lw && this.mouse[1] / this.scale >= ly && this.mouse[1] / this.scale < ly + 13, col = RARITY_COLOUR[d.item.rarity]; this.labels.push(l)
-      R(c, lx, ly, lw, 13, over ? '#3a3158' : '#120e20'); c.strokeStyle = col; c.lineWidth = 1; c.strokeRect(lx + .5, ly + .5, lw - 1, 12); c.fillStyle = over ? '#ffffff' : col; c.fillText(n, lx + lw / 2, ly + 10)
+      const l = { x: lx, y: ly, w: lw, h: 13, id: d.id }, over = this.mouse[0] / this.scale >= lx && this.mouse[0] / this.scale < lx + lw && this.mouse[1] / this.scale >= ly && this.mouse[1] / this.scale < ly + 13, col = good === 'no' ? '#77718a' : RARITY_COLOUR[d.item.rarity]; this.labels.push(l)
+      R(c, lx, ly, lw, 13, over ? '#3a3158' : '#120e20'); c.strokeStyle = col; c.lineWidth = 1; c.strokeRect(lx + .5, ly + .5, lw - 1, 12); c.fillStyle = over ? '#ffffff' : col; c.fillText(n, lx + tab + (lw - tab) / 2, ly + 10)
+      // the tab says whether it is for you: a tick in your class colour, a half mark for armour you never trained in, a cross for what you cannot use
+      const mark = CLASSES[pl.p.cls].colour, dot = (pts: readonly (readonly [number, number])[], q: string) => { for (const [x, y] of pts) R(c, lx + 3 + x, ly + 3 + y, 2, 2, q) }
+      if (good === 'yes') { R(c, lx + 1, ly + 1, tab - 1, 11, mark); dot([[0, 3], [1, 4], [2, 5], [3, 4], [4, 3], [5, 2], [6, 1]], '#120e20') }
+      else if (good === 'half') { R(c, lx + 1, ly + 7, tab - 1, 5, mark); dot([[1, 1], [3, 1], [5, 1]], mark) }
+      else dot([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [5, 1], [4, 2], [2, 4], [1, 5]], '#a8475a')
     }
     for (const e of w.enemies) if (e.title && vis(e.x, e.y)) { const X = Math.round(e.x * T + ox), Y = Math.round(e.y * T + oy - 66); for (const [t, y, col] of [[e.title, 0, '#ff6b84'], ['wearing your things', 11, '#e9d8c8']] as const) { c.fillStyle = '#1a0510'; for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) c.fillText(t, X + a, Y + y + b); c.fillStyle = col; c.fillText(t, X, Y + y) } }
     for (const p of Object.values(w.players)) if (p.id !== me && vis(p.x, p.y)) {

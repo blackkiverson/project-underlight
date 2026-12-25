@@ -42,6 +42,8 @@ export const baseOf = (it: Item | undefined): BaseItem | undefined => it && BASE
 export function canUse(cls: ClassId, it: Item): boolean { const b = baseOf(it), t = CLASSES[cls].trained; return !b || (b.slot !== 'weapon' && b.slot !== 'off') || t[b.slot].includes(b.name) }
 export const usedBy = (it: Item): ClassId[] => (Object.keys(CLASSES) as ClassId[]).filter(c => canUse(c, it))
 /** Armour of a weight you never trained in still fits, but gives half its armour. */
+/** Is this worth picking up for this class? Half: armour it can wear, for half the armour. */
+export const fit = (cls: ClassId, it: Item): 'yes' | 'half' | 'no' => !canUse(cls, it) ? 'no' : trainedIn(cls, it) ? 'yes' : 'half'
 export function trainedIn(cls: ClassId, it: Item): boolean { const w = baseOf(it)?.weight; return !w || CLASSES[cls].trained.armour.includes(w) }
 /** The same item made over as another kind: rarity, level, reforging and rolled bonuses are kept. */
 export function recast(it: Item, name: string): Item {

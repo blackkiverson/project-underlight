@@ -11,7 +11,7 @@ import { keepPrefs, prefs } from './prefs.ts'
 import '@fontsource/alegreya-sans/400.css'
 import '@fontsource/alegreya-sans/700.css'
 import './style.css'
-import { byChance, CITY_GATE, MATS, canFree, perform, retrain, CLASSES, DEBTORS, ENEMIES, GAME_TITLE, reachable, makePlayer, makeWorld, newProfile, noInput, NPCS, refresh, revive, spawn, step } from '@underlight/shared'
+import { fit, byChance, CITY_GATE, MATS, canFree, perform, retrain, CLASSES, DEBTORS, ENEMIES, GAME_TITLE, reachable, makePlayer, makeWorld, newProfile, noInput, NPCS, refresh, revive, spawn, step } from '@underlight/shared'
 import type { Act, ClassId, Enemy, Input, Player, Profile, World } from '@underlight/shared'
 import { heroSprite, Renderer } from './render.ts'
 import { lookOf, starterLook } from './figures.ts'
@@ -138,7 +138,7 @@ const atGate = () => !world.depth && !!gate && Math.hypot(GATE[0] - me.x, GATE[1
 function prompt(): string {
   if (ui.panel !== 'none' || me.dead) return ''
   const n = world.depth ? undefined : nearNpc(), at = reachable(world, me)
-  if (at?.kind === 'item') return `Pick up ${at.drop.item!.name}`
+  if (at?.kind === 'item') return `Pick up ${at.drop.item!.name}${{ yes: '', half: ' (half armour for you)', no: ' (not for your class)' }[fit(me.p.cls, at.drop.item!)]}`
   if (n) return `Talk to ${nameOf(n.v)}`
   if (net && !world.depth) return atExit() || atEast() ? 'Choose where to go' : ''
   if (atGate()) return gate!.world.wild ? 'Go back to the Reach' : `Go back to floor ${gate!.world.depth}`

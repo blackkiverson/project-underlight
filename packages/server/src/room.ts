@@ -41,7 +41,7 @@ export class Room {
   quit(s: Seat) { if (s.char && this.hunted(s)) { this.drop(s); s.away = Math.max(s.away, AWAY - LINGER) } else this.leave(s) }
   /** Everyone out, with what they are carrying. For when the server has to stop. */
   empty() { for (const s of [...this.seats.values()]) this.leave(s) }
-  leave(s: Seat) { if (!this.seats.delete(s.id)) return; if (s.char) { if (!s.pl.dead) bankHaul(s.pl); this.keep(s, true) } delete this.world.players[s.id]; for (const o of this.seats.values()) o.send?.({ k: 'l', id: s.id }); this.all(`${s.pl.p.name} has left.`) }
+  leave(s: Seat) { if (!this.seats.delete(s.id)) return; if (s.char) { if (!s.pl.dead) bankHaul(s.pl); this.keep(s, true) } delete this.world.players[s.id]; this.world.drops = this.world.drops.filter(d => d.who !== s.id); for (const o of this.seats.values()) o.send?.({ k: 'l', id: s.id }); this.all(`${s.pl.p.name} has left.`) }
   private folk() { return [...this.seats.values()].map(s => s.pl) }
   private all(text: string, but = '') { for (const s of this.seats.values()) if (s.id !== but) this.events.push(say(s.id, text)) }
 

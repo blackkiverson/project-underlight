@@ -287,6 +287,8 @@ export const SCALE = {
   expect: 1.3, follow: .7,
   /** Extra life and damage for each person after the first. */
   crowdHp: .6, crowdDmg: .15,
+  /** Extra chance of an item from an ordinary creature for each person after the first, up to a limit. Everyone rolls for their own. */
+  crowdLoot: .1, crowdLootMax: .3, lootRange: 22,
   haste: .012, minPace: .62,
   /** From this floor on, waking one enemy wakes the others near it. */
   alertDepth: 3, alertRange: 5,
