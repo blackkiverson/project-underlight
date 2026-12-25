@@ -1,5 +1,5 @@
 // The town, built from solid shapes at an angle: you look down on the roofs and still see the walls.
-import type { Prop } from '@underlight/shared'
+import type { MatId, Prop } from '@underlight/shared'
 import { Model, SZ } from './model.ts'
 import type { Solid, V3 } from './model.ts'
 import { hash, LEAF, mossTone, mossy, noise, ROOF, shingle, WALL, WOOD } from './scenery.ts'
@@ -80,7 +80,28 @@ export function clutter(kind: string, v: number): Solid | null {
     case 'lanterns': for (const f of [-12, 12]) m.limb([f, 0, 0], [f, 0, 30], 1.5, 1.3, '#7d5338'); m.limb([-13, 0, 30], [13, 0, 30], 1.3, 1.3, '#8a5f43'); for (let i = 0; i < 4; i++) { const f = -8 + i * 5.4, z = 21 - (i % 2) * 4; m.limb([f, 0, 29], [f, 0, z + 3], .4, .4, '#c8953e'); m.orb(f, 0, z, 2.4, ['#ffdf8a', '#ffb765', '#fff0b0', '#ffc86a'][i]!); m.lathe(f, 0, z + 2, z + 3.4, t => 2.8 - t * 1.4, '#c8953e') } break
     case 'forge': crateOf(m, 0, 0, 0, 25, 19, 15, brick, '#3a3242'); m.ball(0, 0, 15.4, 9, 6.4, 2.4, '#ff7a2e', .3); m.ball(1, 0, 16.6, 5, 4, 1.8, '#ffd070', .4); crateOf(m, -8, -5, 15, 9, 9, 26, brick, '#241d2d'); break
     case 'stall': { const col = v ? '#4f8fa8' : '#c8474a'; for (const f of [-15, 15]) for (const s of [-8, 9]) m.limb([f, s, 0], [f, s, s < 0 ? 38 : 32], 1.4, 1.2, '#7d5338'); crateOf(m, 0, 4, 0, 32, 11, 13, plank, '#b9824f'); m.panel([-18, -11, 40], [36, 0, 0], [0, 23, -8], u => Math.floor(u / 6) % 2 ? '#f3e6cc' : col, false, .06); for (let i = 0; i < 11; i++) m.ball(-13 + (i % 6) * 5.2, 2 + Math.floor(i / 6) * 5, 14.6, 2.3, 2.3, 2.1, ['#e08a46', '#a3d35c', '#e2607f', '#f0c94f'][i % 4]!, .06); break }
+    case 'menhir': { const h = [36, 44, 30][v]!; m.slab([0, 0, 0], [v - 1, 0, h], [0, 1, 0], 7.4, 4.6, 4, '#7d7a92'); m.ball(0, 0, 1, 9, 9, 3, '#5a7a48'); m.ball(v - 1, 0, h, 3, 4.4, 1.6, '#6f9150'); for (let i = 0; i < 4; i++) m.slab([4.6, -3 + i * 2, h * .42], [4.6, -3 + i * 2, h * .66], [0, 1, 0], .5, .5, .4, '#7df0d2', .2); break }
     default: return null
   }
+  return m.done('#171528', 3.4)
+}
+
+/** A gate out of the light, or back into it: two posts, a beam and a lamp. Lit on the city's side of things. */
+export function arch(): Solid {
+  const m = new Model(112, 124, Math.PI / 2 - .12); m.sy = .8
+  for (const s of [-1, 1]) { m.box(0, s * 21, 0, 13, 13, 9, '#8c8590'); m.box(0, s * 21, 9, 9.4, 9.4, 44, '#a39b9f'); for (const z of [20, 34]) m.box(0, s * 21, z, 10.4, 10.4, 1.6, '#6f6876'); m.box(0, s * 21, 53, 12, 12, 4, '#8c8590'); m.ball(2, s * 25, 6, 6, 5, 4, '#5a9440') }
+  m.box(0, 0, 57, 8, 54, 7, '#7d5338'); m.box(0, 0, 64, 10, 60, 2.6, '#a8744a'); m.limb([0, 0, 57], [0, 0, 51], .7, .7, '#c8953e'); m.lathe(0, 0, 49, 51.4, t => 5 - t * 3, '#c8953e'); m.orb(0, 0, 45.6, 3.6, '#ffd978'); m.lathe(0, 0, 40.6, 42.2, () => 4.2, '#c8953e'); for (const s of [-1, 1]) m.limb([0, s * 4, 42], [0, s * 4, 49], .6, .6, '#c8953e')
+  return m.done('#171528', 3.4)
+}
+/** Something worth digging, or what is left of it. */
+export function lode(kind: MatId, spent: boolean): Solid {
+  const m = new Model(64, 64, .5); m.sy = .8
+  const rocks = (a: string, b: string, n = 5) => { for (let i = 0; i < n; i++) { const q = i * 2.4, r = i ? 9 : 0; m.ball(Math.cos(q) * r, Math.sin(q) * r * 1.1, 3 + (i ? 0 : 3), 7 - i * .5, 7 - i * .4, (spent ? 3 : 7) - i * .6 + (i ? 0 : 3), i % 2 ? a : b) } }
+  const shard = (f: number, s: number, h: number, r: number, col: string, tf = 0, ts = 0) => { m.limb([f, s, 1], [f + tf, s + ts, h], r, r * .35, col, .06) }
+  if (kind === 'iron') { rocks('#6f6470', '#857883'); if (!spent) for (let i = 0; i < 9; i++) { const a = i * 2.4, r = Math.sqrt(i / 9) * 9; m.ball(Math.cos(a) * r + 2, Math.sin(a) * r, 10 - r * .45, 2.6, 2.6, 2, i % 3 ? '#c4662e' : '#f0a868', .08) } }
+  else if (kind === 'wood') { m.limb([-17, 0, 6], [spent ? -4 : 17, 3, 6], 7, 6, '#6b4c3a'); if (!spent) { m.lathe(17, 3, 5.8, 6.2, () => 1, '#d9b06a'); m.ball(18, 3, 6, 1.6, 5, 5, '#d9a860'); m.ball(19, 3, 6, 1, 2.6, 2.6, '#a6f08c', .2) } for (let i = 0; i < 5; i++) m.ball(-14 + i * 6 - (spent ? i * 3 : 0), 0, 12, 4, 4, 2, i % 2 ? '#5a9440' : '#7fb04a'); if (!spent) { m.limb([-4, 0, 10], [-9, -9, 22], 2, .8, '#6b4c3a'); for (const f of [-8, 2, 9]) m.orb(f, 5.8, 9, 1.2, '#b8ff9a') } }
+  else if (kind === 'glass') { rocks('#5b6478', '#70798c', 4); if (!spent) { shard(0, 0, 28, 4, '#8fe3ff', 2); shard(-6, 4, 19, 3, '#5fc0ea', -4, 3); shard(5, -5, 21, 3.2, '#b9f0ff', 4, -4); shard(3, 7, 13, 2.4, '#5fc0ea', 3, 5); m.orb(1, 0, 14, 1.5, '#ffffff') } }
+  else if (kind === 'dusk') { rocks('#4a4260', '#5c5276', 5); if (!spent) { m.slab([0, 0, 2], [2, 0, 21], [0, 1, 0], 7, 3, 4, '#7a55b8'); m.slab([-6, 6, 2], [-9, 8, 13], [0, 1, 0], 4, 2, 2.6, '#9a72d8'); m.slab([6, -7, 2], [9, -9, 14], [0, 1, 0], 4, 2, 2.6, '#5f4296'); m.orb(4.6, 0, 12, 1.5, '#e6c8ff') } }
+  else { for (const [z, r, f] of [[3, 11, 0], [8, 9, 1], [12.6, 7, -1], [16.4, 5, .6]] as const) if (!spent || z < 9) m.ball(f, 0, z, r, r * .95, 3.4, z % 2 ? '#9a95a4' : '#807a8c'); if (!spent) { m.ball(0, 0, 20.6, 3, 3, 3, '#8c8590'); m.lathe(0, 0, 9.4, 11, () => 8.8, '#e0b45a', 1, 0, false); m.orb(7.4, 0, 14, 1.6, '#ffe08a') } else for (let i = 0; i < 5; i++) m.ball(Math.cos(i * 2) * 14, Math.sin(i * 2) * 12, 2, 4, 4, 2.4, '#807a8c') }
   return m.done('#171528', 3.4)
 }

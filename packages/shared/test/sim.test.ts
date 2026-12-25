@@ -55,7 +55,7 @@ test('recall banks the haul', () => {
   const { pl, w } = kit(null); w.enemies = []
   const i = noInput(); i.recall = true; step(w, { a: i }, 1 / 60); run(w, 3)
   assert.equal(pl.p.gold, 150); assert.equal(pl.p.stash.length, 2)
-  assert.deepEqual(bankHaul(pl), { items: 0, gold: 0 })
+  assert.deepEqual(bankHaul(pl), { items: 0, gold: 0, mats: 0 })
 })
 test('equip swaps with the container', () => {
   const p = newProfile('bulwark', 'T'), it = { ...p.gear.weapon!, id: 'z', power: 99 }, bag = [it]
@@ -132,7 +132,7 @@ test('deeper enemies outgrow their level, and packs wake together', () => {
   w.enemies = []; const e = spawn(w, 'rustling', pl.x + 1, pl.y, 1, false), o = spawn(w, 'rustling', pl.x + 1, pl.y, 1, false); e.stun = 0; o.x = pl.x + 1.4; step(w, {}, 1 / 60); assert.ok(e.state !== 'idle' && o.state !== 'idle')
 })
 test('no creature or boss is shared between dungeons, and floors only hold their own', () => {
-  const all = [...ROSTER.flat(), ...MASTER]; assert.equal(new Set(all).size, all.length); assert.equal(all.length, Object.keys(ENEMIES).length)
+  const all = [...ROSTER.flat(), ...MASTER]; assert.equal(new Set(all).size, all.length); assert.equal(all.length, Object.values(ENEMIES).filter(e => !e.wild).length)
   for (let d = 1; d <= 12; d++) for (let s = 1; s < 12; s++) { const w = makeWorld(d, s * 91, [makePlayer('a', newProfile('bulwark', 'T'))]), own = [...ROSTER[dungeonOf(d)]!, MASTER[dungeonOf(d)]!]; for (const e of w.enemies) assert.ok(own.includes(e.kind), `${e.kind} on ${d}`); assert.equal(w.enemies.some(e => ENEMIES[e.kind].boss), d % 3 === 0) }
 })
 test('Wickpriest: the wick burns down, gutters, and relights', () => {

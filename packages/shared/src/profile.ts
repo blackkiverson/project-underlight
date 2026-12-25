@@ -3,6 +3,7 @@ import { AFFIXES, BASES, CLASSES, DROP_WEIGHT, ENEMIES, GUILDS, SLOT_AFFIXES, SL
 import type { BaseItem, ClassId, DebtorId, EnemyId, Fate, GuildId, Mods, Rarity, Slot, StatKey } from './content.ts'
 import { TREE } from './tree.ts'
 import type { KeystoneId } from './tree.ts'
+import type { Mats } from './wild.ts'
 
 /** Small seedable generator, so a server and client can agree on a floor. */
 export interface Rng { s: number }
@@ -25,10 +26,11 @@ export interface Profile {
   /** The floor the shaft takes you to. */ floor: number
   /** What you decided about the people held below. */ folk: Partial<Record<DebtorId, Fate>>
   /** Whatever last took everything from you, still down there and still wearing it. */ grudge: Grudge | null
+  /** Ore, wood and stones, safe at home. */ mats: Mats
 }
 export interface Grudge { kind: EnemyId; level: number; depth: number; name: string; gear: Item[] }
 /** Fill in anything a save from an older version does not have. */
-export function upgrade(p: Profile): Profile { p.floor ??= Math.max(1, p.deepest); p.folk ??= {}; p.grudge ??= null; return p }
+export function upgrade(p: Profile): Profile { p.floor ??= Math.max(1, p.deepest); p.folk ??= {}; p.grudge ??= null; p.mats ??= {}; return p }
 export type Stats = Record<StatKey, number> & { maxHp: number; maxFocus: number; power: number; keys: Set<KeystoneId> }
 
 export const xpFor = (level: number) => Math.round(110 * Math.pow(level, 1.5))
@@ -65,7 +67,7 @@ export function newProfile(cls: ClassId, name: string): Profile {
   return {
     v: 1, name, cls, level: 1, xp: 0, points: 1, gold: 20, nodes: [CLASSES[cls].startNode],
     gear: cls === 'bulwark' ? { weapon: starterWeapon(cls), off: starterShield() } : { weapon: starterWeapon(cls) },
-    stash: [], guild: null, standing: 0, bounty: null, deepest: 0, overdueSlain: 0, overdueLosses: 0, floor: 1, folk: {}, grudge: null,
+    stash: [], guild: null, standing: 0, bounty: null, deepest: 0, overdueSlain: 0, overdueLosses: 0, floor: 1, folk: {}, grudge: null, mats: {},
   }
 }
 
@@ -165,17 +167,18 @@ export function rollRarity(r: Rng, luck: number, floor: Rarity = 0): Rarity {
   const roll: Rarity = x < .004 * l ? 4 : x < .03 * l ? 3 : x < .13 * l ? 2 : x < .42 * l ? 1 : 0
   return Math.max(roll, floor) as Rarity
 }
-export function rollItem(r: Rng, ilvl: number, luck: number, floor: Rarity = 0, cls?: ClassId): Item {
+export function rollItem(r: Rng, ilvl: number, luck: number, floor: Rarity = 0, cls?: ClassId, base?: BaseItem, /** A bonus it is certain to have. */ sure?: StatKey): Item {
   let roll = rnd(r) * DROP_WEIGHT.reduce((n, [, k]) => n + k, 0), slot: Slot = 'weapon'
   for (const [s, k] of DROP_WEIGHT) { slot = s; if ((roll -= k) < 0) break }
+  if (base) slot = base.slot
   // three in four weapons and off-hand items are ones the finder can use
   const mine = cls && (slot === 'weapon' || slot === 'off') && rnd(r) < .75 ? CLASSES[cls].trained[slot] : null
-  const b = pick(r, BASES.filter(x => x.slot === slot && (!mine || mine.includes(x.name)))), rarity = rollRarity(r, luck, floor)
+  const b = base ?? pick(r, BASES.filter(x => x.slot === slot && (!mine || mine.includes(x.name)))), rarity = rollRarity(r, luck, floor)
   const mods: Mods = {}
   for (const k in b.mods) { const v = b.mods[k as StatKey]!; mods[k as StatKey] = v > 0 ? +(v * (1 + ilvl * .06)).toFixed(1) : v }
   const pool = AFFIXES.filter(a => SLOT_AFFIXES[slot].includes(a[0]))
   for (let i = 0; i < rarity && pool.length; i++) {
-    const [k, lo, hi, g] = pool.splice(Math.floor(rnd(r) * pool.length), 1)[0]!
+    const at = i || !sure ? -1 : pool.findIndex(a => a[0] === sure), [k, lo, hi, g] = pool.splice(at < 0 ? Math.floor(rnd(r) * pool.length) : at, 1)[0]!
     mods[k] = +((mods[k] ?? 0) + between(r, lo, hi) + g * ilvl).toFixed(1)
   }
   const pre = [['Dented', 'Spare', 'Honest'], ['Tempered', 'Trusted', 'Bright'], ['Storied', 'Oathworn', 'Lamplit'], ['Drowned King’s', 'First Warden’s', 'Unlit'], ['Unpaid', 'Collected', 'Forfeit']][rarity]!
@@ -184,7 +187,7 @@ export function rollItem(r: Rng, ilvl: number, luck: number, floor: Rarity = 0, 
 
 export function joinGuild(p: Profile, g: GuildId): void { if (p.guild !== g) { p.guild = g; p.standing = 0 } }
 export function newBounty(p: Profile, r: Rng): Bounty {
-  const ids = (Object.keys(ENEMIES) as EnemyId[]).filter(e => !ENEMIES[e].boss && ENEMIES[e].minDepth <= Math.max(1, p.deepest))
+  const ids = (Object.keys(ENEMIES) as EnemyId[]).filter(e => !ENEMIES[e].boss && !ENEMIES[e].wild && ENEMIES[e].minDepth <= Math.max(1, p.deepest))
   const enemy = pick(r, ids), need = int(r, 4, 8)
   return (p.bounty = { enemy, need, done: 0, gold: 20 + need * (6 + p.level * 2), xp: Math.round(xpFor(p.level) * .3) })
 }

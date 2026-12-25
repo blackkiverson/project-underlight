@@ -5,6 +5,8 @@ import type { ClassId, DebtorId, EnemyId, GuildId, Mods, Rarity, StatKey } from 
 import { newProfile, STASH_MAX } from './profile.ts'
 import type { Item, Profile } from './profile.ts'
 import { TREE } from './tree.ts'
+import { MAT_IDS } from './wild.ts'
+import type { Mats } from './wild.ts'
 
 type Raw = Record<string, unknown>
 const obj = (v: unknown): Raw => (v && typeof v === 'object' && !Array.isArray(v) ? v as Raw : {})
@@ -13,6 +15,8 @@ const num = (v: unknown, lo: number, hi: number, or = lo) => (typeof v === 'numb
 const whole = (v: unknown, lo: number, hi: number, or = lo) => Math.floor(num(v, lo, hi, or))
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f<>&"]/g, '').slice(0, max) : '')
 const has = (o: object, k: unknown): k is string => typeof k === 'string' && Object.hasOwn(o, k)
+
+const cleanMats = (v: unknown): Mats => { const r = obj(v), out: Mats = {}; for (const k of MAT_IDS) { const n = whole(r[k], 0, 1e6); if (n) out[k] = n } return out }
 
 export function cleanItem(v: unknown, id: string): Item | null {
   const r = obj(v), name = text(r.name, 60), b = BASES.find(q => name.endsWith(q.name)); if (!b) return null
@@ -36,10 +40,11 @@ export function cleanProfile(v: unknown): Profile | null {
   const b = obj(r.bounty); if (has(ENEMIES, b.enemy)) p.bounty = { enemy: b.enemy as EnemyId, need: whole(b.need, 1, 99), done: whole(b.done, 0, 99), gold: whole(b.gold, 0, 1e6), xp: whole(b.xp, 0, 1e8) }
   const f = obj(r.folk); for (const d of DEBTORS) if (f[d.id] === 'freed' || f[d.id] === 'taken') p.folk[d.id as DebtorId] = f[d.id] as 'freed'
   const g = obj(r.grudge); if (has(ENEMIES, g.kind)) p.grudge = { kind: g.kind as EnemyId, level: whole(g.level, 1, 999), depth: whole(g.depth, 1, 999), name: text(g.name, 40), gear: items(g.gear, 12) }
+  p.mats = cleanMats(r.mats)
   return p
 }
-export interface Carried { depth: number; pack: Item[]; purse: number; hp: number }
+export interface Carried { depth: number; sack: Mats; pack: Item[]; purse: number; hp: number }
 export function cleanCarried(v: unknown, deepest: number, max: number): Carried | null {
-  const r = obj(v), pack = list(r.pack, max).map((q, i) => cleanItem(q, `c${Date.now().toString(36)}${i}`)).filter((i): i is Item => !!i), depth = whole(r.depth, 0, deepest)
-  return depth || pack.length ? { depth, pack, purse: depth ? whole(r.purse, 0, 1e9) : 0, hp: num(r.hp, .05, 1, 1) } : null
+  const r = obj(v), pack = list(r.pack, max).map((q, i) => cleanItem(q, `c${Date.now().toString(36)}${i}`)).filter((i): i is Item => !!i), depth = whole(r.depth, 0, deepest), sack = cleanMats(r.sack)
+  return depth || pack.length || Object.keys(sack).length ? { depth, sack, pack, purse: whole(r.purse, 0, 1e9), hp: num(r.hp, .05, 1, 1) } : null
 }

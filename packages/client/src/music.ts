@@ -1,6 +1,6 @@
 // The soundtrack. Composed for this game and played live by small synthesised instruments, so it can follow what is happening.
 // One tune runs through everything: the town plays it whole, the dungeons only remember pieces of it.
-export type Mode = 'town' | 'dungeon' | 'boss' | 'overdue'
+export type Mode = 'town' | 'wild' | 'dungeon' | 'boss' | 'overdue'
 export interface Mood { /** Which dungeon. */ area: number; /** 0 quiet to 1 surrounded. For an Overdue, how close it is. */ heat: number; /** People freed minus people taken. */ kind: number; /** Title screen: one lute, nobody else. */ solo: boolean }
 
 const hash = (a: number, b: number) => { let n = Math.imul(a * 374761 + b * 668265 + 1013, 1274126177); n ^= n >>> 15; n = Math.imul(n, 2246822519); return ((n ^ (n >>> 13)) >>> 0) / 4294967296 }
@@ -58,14 +58,14 @@ export class Band {
 }
 
 /** Seconds per step. */
-export const stepOf = (mode: Mode, m: Mood) => mode === 'town' ? (m.kind < 0 ? .315 : m.solo ? .29 : .262) : mode === 'boss' ? .158 : mode === 'overdue' ? .17 : [.3, .215, .19, .33][m.area]!
+export const stepOf = (mode: Mode, m: Mood) => mode === 'town' ? (m.kind < 0 ? .315 : m.solo ? .29 : .262) : mode === 'wild' ? .3 : mode === 'boss' ? .158 : mode === 'overdue' ? .17 : [.3, .215, .19, .33][m.area]!
 
 /** How loud each piece sits and how much of the room is heard, so no place jumps out at you. */
-export const levels = (mode: Mode, area: number) => ({ gain: mode === 'town' ? 1.35 : mode === 'boss' ? .95 : mode === 'overdue' ? .72 : [.95, .85, .8, 1.1][area]!, room: mode === 'town' ? .5 : mode === 'boss' ? .5 : .85 })
+export const levels = (mode: Mode, area: number) => ({ gain: mode === 'town' ? 1.35 : mode === 'wild' ? 1 : mode === 'boss' ? .95 : mode === 'overdue' ? .72 : [.95, .85, .8, 1.1][area]!, room: mode === 'town' ? .5 : mode === 'boss' ? .5 : .85 })
 
 /** Play one step. `i` counts up from the moment the piece starts. */
 export function play(b: Band, mode: Mode, m: Mood, i: number, t: number) {
-  if (mode === 'town') town(b, m, i, t); else if (mode === 'boss') boss(b, m, i, t); else if (mode === 'overdue') overdue(b, m, i, t); else [ossuary, counting, kiln, orchard][m.area]!(b, m, i, t)
+  if (mode === 'town') town(b, m, i, t); else if (mode === 'wild') reach(b, m, i, t); else if (mode === 'boss') boss(b, m, i, t); else if (mode === 'overdue') overdue(b, m, i, t); else [ossuary, counting, kiln, orchard][m.area]!(b, m, i, t)
 }
 
 /** Lute, whistle, fiddle and a frame drum. Kinder choices bring more players; crueller ones send them home. */
@@ -127,6 +127,15 @@ function orchard(b: Band, m: Mood, i: number, t: number) {
   if (k % 24 === 0) { b.drone(t, hz(S, 0, -2), st * 24, .055, 300); b.choir(t, k ? [hz(S, 0, -1), hz(S, 2, -1) * 1.015] : [hz(S, 0, -1), hz(S, 4, -1)], st * 20, .13) }
   if (k === 34) b.breath(t, st * 14, .1, 1300); if (turn === 3 && hash(i, 34) > .8) b.fiddle(t, hz(S, 7 + Math.floor(hash(i, 35) * 3), 1), st * 3, .016, 3000)
   if (m.heat > .15) { const h = m.heat; if (i % 6 === 0) b.drum(t, 48, .4 * h + .08, .5, .1); if (i % 6 === 1) b.drum(t, 44, .24 * h, .4, .1); if (i % 3 === 0) b.pluck(t, hz(S, [0, 1, 0, 4][(i / 3) % 4]!, -2), .17 * h, .75); if (i % 12 === 0) b.swarm(t, hz(S, 0, 0), st * 12, .035 * h, 1.03) }
+}
+/** Wind over open ground, a pipe a long way off, and a walking pulse that turns into a chase. */
+function reach(b: Band, m: Mood, i: number, t: number) {
+  const S = DORIAN, st = .3, k = i % 96, s = i % 12, bar = Math.floor(k / 12), root = [0, 0, 5, 3, 0, 6, 3, 4][bar]!, h = m.heat
+  if (k % 48 === 0) { b.drone(t, hz(S, 0, -3), st * 48, .06, 320); b.breath(t + st * 8, st * 26, .07, 700) }
+  if (s === 0) { b.pluck(t, hz(S, root, -2), .17, .75); b.pluck(t + .03, hz(S, root + 4, -2), .09, .7) } if (s === 5 || s === 9) b.pluck(t, hz(S, root + (s === 5 ? 2 : 7), -1), .08, .5)
+  const call = [[0, 7, 4], [4, 8, 2], [6, 6, 6], [30, 4, 4], [34, 5, 2], [36, 2, 8], [60, 9, 3], [63, 8, 3], [66, 6, 8], [84, 1, 4], [88, 0, 7]].find(q => q[0] === k); if (call && Math.floor(i / 96) % 3 !== 2) { b.flute(t, hz(S, call[1]!, 0), st * call[2]!, .075); b.flute(t + .34, hz(S, call[1]!, 0), st * call[2]! * .8, .02) }
+  if (hash(i, 51) > .95) b.box(t, hz(S, 7 + Math.floor(hash(i, 52) * 5), 1), .022)
+  if (h > .15) { if (s % 3 === 0) b.drum(t, s ? 74 : 54, (s ? .16 : .34) * h + .05, .3, .3); if (s === 4 || s === 10) b.drum(t, 96, .13 * h, .16, .4); b.pluck(t, hz(S, root + [0, 4, 7][i % 3]!, -2), .12 * h, .7); if (h > .6 && s === 0) b.fiddle(t, hz(S, root + 7, -1), st * 10, .05 * h, 1500) }
 }
 function boss(b: Band, m: Mood, i: number, t: number) {
   const S = [PHRYGIAN, HARMONIC, FORGE, PHRYGIAN][m.area]!, k = i % 128, s = i % 16, bar = Math.floor(k / 16), st = .158, root = [0, 0, 1, 0, 3, 1, 5, 4][bar]!

@@ -166,13 +166,14 @@ export const CLASSES: Record<ClassId, ClassDef> = {
 export type AttackKind = 'melee' | 'bolt' | 'charge' | 'nova' | 'fan' | 'pool' | 'blink' | 'summon' | 'laser' | 'breath' | 'volley' | 'rift' | 'lash' | 'shatter' | 'spiral' | 'snare' | 'mend' | 'hive'
 /** `count`: how many (pools, arrows, beams, lines, foes). `dur`: seconds a held attack lasts. `turn`: how fast it follows you, radians a second. `calls`: who a summon brings. */
 export interface EnemyAttack { kind: AttackKind; element: Element; power: number; windup: number; cd: number; range: number; count?: number; dur?: number; turn?: number; calls?: EnemyId; look?: 'arrow' | 'quill' | 'coin' | 'glass' | 'wasp' }
-export type EnemyId = 'rustling' | 'gravebow' | 'gulper' | 'mossback' | 'rimecaller' | 'ossuarch' | 'snuffer' | 'repossessor' | 'inkling' | 'auditor' | 'quillhand' | 'tallykeeper' | 'cinderjack' | 'potling' | 'bellows' | 'glasswright' | 'stoker' | 'windfall' | 'hivewife' | 'strawman' | 'nursebloom' | 'rootwarden' | 'orchardist'
+export type EnemyId = 'rustling' | 'gravebow' | 'gulper' | 'mossback' | 'rimecaller' | 'ossuarch' | 'snuffer' | 'repossessor' | 'inkling' | 'auditor' | 'quillhand' | 'tallykeeper' | 'cinderjack' | 'potling' | 'bellows' | 'glasswright' | 'stoker' | 'windfall' | 'hivewife' | 'strawman' | 'nursebloom' | 'rootwarden' | 'orchardist' | 'gorsehog' | 'dimmoth' | 'fenlight' | 'peatman' | 'hollowhart'
 export interface EnemyDef {
   name: string; hp: number; dmg: number; speed: number; r: number; xp: number; minDepth: number; weight: number
   weak: Element[]; resist: Element[]; attacks: EnemyAttack[]; keep: number; boss?: boolean; lore: string
   /** What is special about fighting it, for the bestiary. */
   trick: string
   /** Comes in crowds. Weak alone, rarely carries anything. */ swarm?: boolean
+  /** Lives in open country, not in any dungeon. */ wild?: boolean
   /** Breaks into two smaller ones. */ splits?: boolean
   /** Goes off a moment after dying. */ explodes?: boolean
   /** Its blows take carried gold. Kill it to get the gold back. */ steals?: boolean
@@ -258,6 +259,24 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
       { kind: 'mend', element: 'radiant', power: .02, windup: 1.3, cd: 1.4, range: 12 },
       { kind: 'hive', element: 'storm', power: .7, windup: .8, cd: 1.6, range: 12, count: 5, look: 'wasp' },
     ], lore: 'It loves them. It remembers every name. It has never been able to stop picking.' },
+  // The Unlit Reach
+  gorsehog: { name: 'Gorsehog', hp: 17, dmg: 5, speed: 2.9, r: .34, xp: 3, minDepth: 1, weight: 5, wild: true, swarm: true, weak: ['fire'], resist: ['phys'], keep: 0, trick: 'Lowers its head, then rolls straight at you. Step aside and hit the whole line.',
+    attacks: [{ kind: 'charge', element: 'phys', power: 1, windup: .55, cd: 1.7, range: 3.2 }], lore: 'The hedges out here got tired of standing still.' },
+  dimmoth: { name: 'Dimmoth', hp: 28, dmg: 7, speed: 2.5, r: .34, xp: 9, minDepth: 1, weight: 3, wild: true, weak: ['fire', 'radiant'], resist: ['void'], keep: 4.5, trick: 'Shakes two turning ribbons of dust from its wings. Walk round with them.',
+    attacks: [{ kind: 'spiral', element: 'void', power: .7, windup: .7, cd: 2.6, range: 7, count: 2, dur: 1.3, turn: 1.9 }], lore: 'It ate the last light out here, and has been hungry since.' },
+  fenlight: { name: 'Fenlight', hp: 38, dmg: 9, speed: 2, r: .36, xp: 12, minDepth: 1, weight: 2, wild: true, weak: ['storm', 'phys'], resist: ['radiant'], keep: 5.5, trick: 'Not a lantern. It marks the ground at your feet, then burns it. Never stop where it can see you.',
+    attacks: [{ kind: 'pool', element: 'radiant', power: .8, windup: .7, cd: 2.2, range: 9, count: 2 }, { kind: 'laser', element: 'radiant', power: .4, windup: .9, cd: 2.4, range: 9, count: 1, dur: 1.1, turn: .7 }], lore: 'Travellers used to follow them home. Somebody else\'s home.' },
+  peatman: { name: 'Peatman', hp: 92, dmg: 13, speed: 1.5, r: .6, xp: 18, minDepth: 1, weight: 1, wild: true, weak: ['fire', 'frost'], resist: ['phys', 'void'], keep: 0, trick: 'Slow. Beats the ground, then a wave of earth runs out in three lines. Stand between them.',
+    attacks: [{ kind: 'nova', element: 'phys', power: 1.1, windup: .9, cd: 1.6, range: 2.3 }, { kind: 'rift', element: 'phys', power: .9, windup: .9, cd: 2, range: 7, count: 3 }], lore: 'Two thousand years in the bog, perfectly kept, and not in a good mood.' },
+  hollowhart: { name: 'The Hollow Hart', hp: 540, dmg: 14, speed: 2.6, r: 1.15, xp: 180, minDepth: 1, weight: 0, wild: true, weak: ['fire'], resist: ['frost', 'void'], keep: 0, boss: true, trick: 'Charges the whole ring, then calls the hedges to it. Dash across its path, never along it.',
+    attacks: [
+      { kind: 'charge', element: 'phys', power: 1.2, windup: .8, cd: .9, range: 8 },
+      { kind: 'rift', element: 'frost', power: .9, windup: .9, cd: 1.3, range: 10, count: 5 },
+      { kind: 'summon', element: 'phys', power: 0, windup: .9, cd: 1.2, range: 12, count: 4, calls: 'gorsehog' },
+      { kind: 'charge', element: 'phys', power: 1.2, windup: .7, cd: .9, range: 8 },
+      { kind: 'breath', element: 'frost', power: .45, windup: .9, cd: 1.5, range: 6, dur: 2, turn: .9 },
+      { kind: 'nova', element: 'void', power: 1.4, windup: 1.1, cd: 1.6, range: 4 },
+    ], lore: 'It carried the first lamp out of the dark on its antlers. Nobody carried it back.' },
 }
 
 /** How enemies grow. Player power multiplies (weapon x damage x element x web), so theirs has to curve too. */

@@ -6,6 +6,8 @@ import { baseOf, derive, gainXp, rnd, between, int, pick, rollItem, STASH_MAX, x
 import type { Item, Profile, Rng, Stats } from './profile.ts'
 import { flow, makeCity, makeDungeon, solidAt } from './map.ts'
 import type { GameMap } from './map.ts'
+import { makeWild, MAT_IDS, MATS, outAt, WILD, WILD_BOSS, wildDepth } from './wild.ts'
+import type { Lode, MatId, Mats } from './wild.ts'
 
 export interface Input { mx: number; my: number; ax: number; ay: number; use: [boolean, boolean, boolean, boolean]; dodge: boolean; /** Holding the shield up. */ block: boolean; recall: boolean; interact: boolean; /** Id of a dropped item to pick up, or 0. */ take: number }
 export const noInput = (): Input => ({ mx: 0, my: 0, ax: 0, ay: 1, use: [false, false, false, false], dodge: false, block: false, recall: false, interact: false, take: 0 })
@@ -18,7 +20,7 @@ export interface Player {
   /** Wickpriest: candle left (1 full, 0 out), and seconds until it can be relit. */
   wick: number; gutter: number; moving: boolean
   dash: number; dvx: number; dvy: number; dashSkill: Skill | null; dashHit: Set<number>; iframes: number; dodgeCd: number
-  recall: number; hurt: number; dead: boolean; pack: Item[]; purse: number; tile: number; field: Int16Array | null
+  recall: number; hurt: number; dead: boolean; pack: Item[]; purse: number; /** Gathered on this trip, and lost with it. */ sack: Mats; /** What is being dug, and for how long. */ dig: { id: number; t: number } | null; tile: number; field: Int16Array | null
   /** Carrying Pell's debt: 20% less life until home. */ burden: boolean; /** Ignore dropped items below this rarity. */ filter: number; /** The "Not Yet" keystone has been spent on this floor. */ spared: boolean; /** Seconds left held by roots. A dash breaks it. */ snared: number
   /** Seconds before the chain starts over. */ comboT: number; /** Length and look of the current swing. */ swingMax: number; act: string
   /** Shield: stamina left, pause before it returns, seconds it is broken for, whether it is up, for how long, and how long since it was. */
@@ -52,16 +54,17 @@ export type GameEvent = { by?: string } & (
   | { t: 'gutter'; x: number; y: number } | { t: 'boom'; x: number; y: number; r: number; element: Element ; style?: Hazard['style'] }
   | { t: 'ting'; x: number; y: number } | { t: 'snared'; x: number; y: number } | { t: 'stalk'; x: number; y: number }
   | { t: 'level'; who: string } | { t: 'overdue'; name: string } | { t: 'nearmiss'; x: number; y: number }
-  | { t: 'dead'; who: string; overdue: boolean; lost: Item[]; gold: number; by: string }
-  | { t: 'home'; who: string; items: number; gold: number } | { t: 'descend' } | { t: 'debtor'; id: DebtorId } | { t: 'beam'; x: number; y: number } | { t: 'returned'; name: string } | { t: 'pickup'; item: Item | null } | { t: 'swing' })
+  | { t: 'dug'; x: number; y: number; kind: MatId; n: number } | { t: 'chip'; x: number; y: number; kind: MatId }
+  | { t: 'dead'; who: string; overdue: boolean; lost: Item[]; gold: number; mats?: Mats; by: string }
+  | { t: 'home'; who: string; items: number; gold: number; mats: number; /** Left on foot, so no gate stays open. */ walked?: boolean } | { t: 'descend' } | { t: 'debtor'; id: DebtorId } | { t: 'beam'; x: number; y: number } | { t: 'returned'; name: string } | { t: 'pickup'; item: Item | null } | { t: 'swing' })
 
 export interface World { seed: number; depth: number; map: GameMap; rng: Rng; time: number; players: Record<string, Player>; enemies: Enemy[]; shots: Shot[]; zones: Zone[]; bursts: Burst[]; waves: Wave[]; hazards: Hazard[]; drops: Drop[]; events: GameEvent[]; nextId: number; /** Online: creatures left on the whole floor, not only those near you. */ left?: number
-  /** How many creatures the floor began with. They hold ids 1 to this. */ born: number; /** Who is being held here. */ debtor: DebtorId | null }
+  /** How many creatures the floor began with. They hold ids 1 to this. */ born: number; /** Who is being held here. */ debtor: DebtorId | null; /** Open country. `depth` is then how hard its far edge is. */ wild?: boolean; lodes: Lode[] }
 
 export function makePlayer(id: string, p: Profile): Player {
   const s = derive(p)
   return { id, p, s, x: 0, y: 0, fx: 0, fy: 1, hp: s.maxHp, focus: s.maxFocus, cds: [0, 0, 0, 0], buffs: { guard: 0, rage: 0, lucky: 0, parry: 0 }, swing: 0, swingSkill: 0, aim: 0, barrier: 0, barrierT: 0, combo: 0, channel: 0, pulse: 0, blood: 0, drain: [], beam: 0, wick: 1, gutter: 0, moving: false,
-    dash: 0, dvx: 0, dvy: 0, dashSkill: null, dashHit: new Set(), iframes: 0, dodgeCd: 0, recall: 0, hurt: 0, dead: false, pack: [], purse: 0, tile: -1, field: null, burden: false, filter: 0, spared: false, snared: 0,
+    dash: 0, dvx: 0, dvy: 0, dashSkill: null, dashHit: new Set(), iframes: 0, dodgeCd: 0, recall: 0, hurt: 0, dead: false, pack: [], purse: 0, sack: {}, dig: null, tile: -1, field: null, burden: false, filter: 0, spared: false, snared: 0,
     comboT: 0, swingMax: .2, act: 'a', stam: 100, stamWait: 0, guardDown: 0, block: false, blockT: 0, lowered: 9, air: null, blitz: null }
 }
 /** Stamina of the shield being carried, or 0 with no shield. Better shields hold longer. */
@@ -69,11 +72,12 @@ export function stamMax(p: Profile): number { const o = p.gear.off; return o?.na
 /** Call after gear, web or guild changes. */
 export function refresh(pl: Player): void { pl.s = derive(pl.p); if (pl.burden) pl.s.maxHp = Math.max(1, Math.round(pl.s.maxHp * .8)); pl.hp = Math.min(pl.hp, pl.s.maxHp); pl.focus = Math.min(pl.focus, pl.s.maxFocus) }
 
-export function makeWorld(depth: number, seed: number, players: Player[]): World {
+export function makeWorld(depth: number, seed: number, players: Player[], wild = false): World {
   const rng: Rng = { s: seed }
-  const map = depth === 0 ? makeCity(players[0]?.p.folk) : makeDungeon(rng, depth)
-  const w: World = { seed, depth, map, rng, time: 0, players: {}, enemies: [], shots: [], zones: [], bursts: [], waves: [], hazards: [], drops: [], events: [], nextId: 1, born: 0, debtor: null }
+  const map = depth === 0 ? makeCity(players[0]?.p.folk) : wild ? makeWild(rng) : makeDungeon(rng, depth)
+  const w: World = { seed, depth, map, rng, time: 0, players: {}, enemies: [], shots: [], zones: [], bursts: [], waves: [], hazards: [], drops: [], events: [], nextId: 1, born: 0, debtor: null, lodes: (map.lodes ?? []).map(o => ({ ...o })), ...(wild ? { wild } : {}) }
   players.forEach((pl, i) => arrive(w, pl, i))
+  if (wild) { settleWild(w); return w }
   if (depth > 0) {
     const overdraft = players.some(pl => pl.s.keys.has('overdraft'))
     const chance = overdueChance(depth) * (overdraft ? 3 : 1)
@@ -92,10 +96,16 @@ export function makeWorld(depth: number, seed: number, players: Player[]): World
   }
   return w
 }
+/** Everything that lives out there. The further from the gate, the worse it gets. */
+function settleWild(w: World): void {
+  const swarm = WILD.filter(k => ENEMIES[k].swarm), rest = WILD.filter(k => !ENEMIES[k].swarm).flatMap(k => Array<EnemyId>(ENEMIES[k].weight).fill(k)), levelAt = (x: number) => Math.round(1 + (wildDepth(w.depth, outAt(x)) - 1) * 2)
+  for (const pack of w.map.packs) { const lead = pick(w.rng, rest), second = pick(w.rng, rest), crowd = pick(w.rng, swarm), leaders = 1 + (outAt(pack.x) > .4 ? 1 : 0) + (outAt(pack.x) > .75 ? 1 : 0); pack.spots.forEach(([x, y], i) => spawn(w, i < leaders ? (i % 2 ? second : lead) : crowd, x, y, levelAt(pack.x) + int(w.rng, 0, 1), false)) }
+  spawn(w, WILD_BOSS, w.map.cell[0], w.map.cell[1], Math.max(8, w.depth * 2), false); w.born = w.nextId - 1
+}
 /** Put a player at the start of a floor, ready to move. */
 export function arrive(w: World, pl: Player, i = 0): void {
   pl.x = w.map.start[0] + (i % 3) * .7; pl.y = w.map.start[1] + Math.floor(i / 3) * .7; pl.tile = -1
-  pl.recall = 0; pl.channel = 0; pl.blood = 0; pl.drain = []; pl.dash = 0; pl.dashSkill = null; pl.air = null; pl.blitz = null; pl.block = false; pl.stam = stamMax(pl.p); pl.guardDown = 0; pl.snared = 0; pl.spared = false; w.players[pl.id] = pl
+  pl.recall = 0; pl.dig = null; pl.channel = 0; pl.blood = 0; pl.drain = []; pl.dash = 0; pl.dashSkill = null; pl.air = null; pl.blitz = null; pl.block = false; pl.stam = stamMax(pl.p); pl.guardDown = 0; pl.snared = 0; pl.spared = false; w.players[pl.id] = pl
 }
 export const overdueChance = (depth: number) => Math.min(OVERDUE.maxChance, OVERDUE.baseChance + OVERDUE.perDepth * (depth - 1))
 
@@ -213,6 +223,7 @@ function slay(w: World, killer: Player, e: Enemy): void {
   const drop = (gold: number, item: Item | null) => w.drops.push({ id: w.nextId++, x: e.x + between(w.rng, -.5, .5), y: e.y + between(w.rng, -.4, .4), gold, item, t: 0 })
   if (e.loot) drop(e.loot, null)
   if (e.title) for (const pl of Object.values(w.players)) if (pl.p.grudge?.name === e.title) { for (const it of pl.p.grudge.gear) drop(0, it); pl.p.grudge = null; w.events.push({ t: 'returned', name: e.title }) }
+  if (e.kind === WILD_BOSS) for (const pl of Object.values(w.players)) if (!pl.dead) { pl.sack.relic = (pl.sack.relic ?? 0) + 3; w.events.push({ t: 'dug', x: pl.x, y: pl.y, kind: 'relic', n: 3 }) }
   if (e.minion) return
   const greed = killer.s.keys.has('usury') ? 2 : 1
   const rich = e.overdue || d.boss
@@ -271,9 +282,9 @@ export function die(w: World, pl: Player, by: string, overdue: boolean): void {
   pl.dead = true; pl.hp = 0; pl.burden = false
   pl.snared = 0
   // you wake one floor back from where you fell, unless you were only visiting
-  if (w.depth >= pl.p.floor) pl.p.floor = Math.max(1, w.depth - 1)
-  const lost = [...pl.pack], gold = pl.purse
-  pl.pack = []; pl.purse = 0
+  if (!w.wild && w.depth >= pl.p.floor) pl.p.floor = Math.max(1, w.depth - 1)
+  const lost = [...pl.pack], gold = pl.purse, mats = pl.sack
+  pl.pack = []; pl.purse = 0; pl.sack = {}; pl.dig = null
   if (overdue) {
     pl.p.overdueLosses++
     for (const k of Object.keys(pl.p.gear) as (keyof Profile['gear'])[]) {
@@ -284,11 +295,12 @@ export function die(w: World, pl: Player, by: string, overdue: boolean): void {
   const killer = overdue ? w.enemies.filter(e => e.overdue && ENEMIES[e.kind].name === by).sort((a, b) => Math.hypot(a.x - pl.x, a.y - pl.y) - Math.hypot(b.x - pl.x, b.y - pl.y))[0] : undefined
   if (killer) { const old = pl.p.grudge; pl.p.grudge = { kind: killer.kind, level: killer.level, depth: w.depth, name: killer.title || pick(w.rng, GRUDGE_NAMES.filter(n => n !== old?.name)), gear: [...lost, ...(old?.gear ?? [])].slice(0, 40) } }
   refresh(pl)
-  w.events.push({ t: 'dead', who: pl.id, overdue, lost, gold, by })
+  w.events.push({ t: 'dead', who: pl.id, overdue, lost, gold, mats, by })
 }
-export function bankHaul(pl: Player): { items: number; gold: number } {
+export function bankHaul(pl: Player): { items: number; gold: number; mats: number } {
+  let mats = 0; for (const k of MAT_IDS) { const n = pl.sack[k] ?? 0; if (n) { pl.p.mats[k] = (pl.p.mats[k] ?? 0) + n; mats += n } } pl.sack = {}; pl.dig = null
   const room = Math.max(0, STASH_MAX - pl.p.stash.length)
-  const out = { items: Math.min(room, pl.pack.length), gold: pl.purse }
+  const out = { items: Math.min(room, pl.pack.length), gold: pl.purse, mats }
   pl.p.stash.unshift(...pl.pack.slice(0, room)); pl.p.gold += pl.purse
   pl.pack = pl.pack.slice(room); pl.purse = 0; pl.burden = false
   return out
@@ -300,10 +312,11 @@ export function dropItem(w: World, pl: Player, from: Item[], id: string): boolea
   w.drops.push({ id: w.nextId++, x: pl.x + between(w.rng, -.5, .5), y: pl.y + between(w.rng, .1, .5), gold: 0, item: from.splice(i, 1)[0]!, t: 0 }); return true
 }
 /** What pressing the interact key would do from here. Items first, then people, then the stairs. */
-export function reachable(w: World, pl: Player): { kind: 'item'; drop: Drop } | { kind: 'debtor'; id: DebtorId } | { kind: 'exit' } | null {
+export function reachable(w: World, pl: Player): { kind: 'item'; drop: Drop } | { kind: 'debtor'; id: DebtorId } | { kind: 'lode'; lode: Lode } | { kind: 'exit' } | null {
   const d = w.drops.filter(q => q.item && q.item.rarity >= pl.filter && Math.hypot(q.x - pl.x, q.y - pl.y) < 1.5).sort((a, b) => Math.hypot(a.x - pl.x, a.y - pl.y) - Math.hypot(b.x - pl.x, b.y - pl.y))[0]
   if (d) return { kind: 'item', drop: d }
   if (w.debtor && Math.hypot(w.map.cell[0] - pl.x, w.map.cell[1] - pl.y) < 2) return { kind: 'debtor', id: w.debtor }
+  const o = w.lodes.filter(q => q.left > 0 && Math.hypot(q.x - pl.x, q.y - pl.y) < 1.7).sort((a, b) => Math.hypot(a.x - pl.x, a.y - pl.y) - Math.hypot(b.x - pl.x, b.y - pl.y))[0]; if (o) return { kind: 'lode', lode: o }
   return Math.hypot(pl.x - w.map.exit[0], pl.y - w.map.exit[1]) < 1.8 ? { kind: 'exit' } : null
 }
 function take(w: World, pl: Player, d: Drop): void {
@@ -311,6 +324,15 @@ function take(w: World, pl: Player, d: Drop): void {
   if (!w.depth && pl.p.stash.length < STASH_MAX) { pl.p.stash.unshift(d.item); d.t = -1; w.events.push({ t: 'pickup', item: d.item }); return }
   if (pl.pack.length >= PACK_MAX) { w.events.push({ t: 'say', who: pl.id, text: 'Your pack is full. Drop something, or open a gate home.', tone: 'bad' }); return }
   pl.pack.push(d.item); d.t = -1; w.events.push({ t: 'pickup', item: d.item })
+}
+/** Digging takes a moment of standing still. A blow, a step or a swing stops it, but not what is already in the sack. */
+function mine(w: World, pl: Player, inp: Input, dt: number): void {
+  const d = pl.dig!, o = w.lodes.find(q => q.id === d.id)
+  if (!o || o.left <= 0 || pl.moving || pl.dash > 0 || pl.hurt > 0 || pl.block || inp.use.some(Boolean) || pl.recall > 0) { pl.dig = null; return }
+  const need = MATS[o.kind].dig, was = Math.floor(d.t / .34); d.t += dt; if (Math.floor(d.t / .34) > was) w.events.push({ t: 'chip', x: o.x, y: o.y, kind: o.kind })
+  if (d.t < need) return
+  const n = (o.kind === 'relic' ? 1 : int(w.rng, 1, 2)) + (rnd(w.rng) * 260 < luckOf(pl) ? 1 : 0); pl.sack[o.kind] = (pl.sack[o.kind] ?? 0) + n; w.events.push({ t: 'dug', x: o.x, y: o.y, kind: o.kind, n })
+  if (--o.left > 0) d.t = 0; else pl.dig = null
 }
 export const freeCost = (p: Profile) => 60 + p.level * 25
 /** The best thing you have on, apart from your weapon. What the orchard asks for. */
@@ -539,9 +561,11 @@ export function step(w: World, inputs: Record<string, Input>, dt: number): void 
       if (inp.take) { const d = w.drops.find(q => q.id === inp.take && q.t >= .3); if (d && Math.hypot(d.x - pl.x, d.y - pl.y) < 3.5) take(w, pl, d); else if (d) w.events.push({ t: 'say', who: pl.id, text: 'Too far away.', tone: 'plain' }) }
       if (inp.interact) {
         const at = reachable(w, pl), boss = w.enemies.find(e => ENEMIES[e.kind].boss)
-        if (at?.kind === 'item') take(w, pl, at.drop); else if (at?.kind === 'debtor') w.events.push({ t: 'debtor', id: at.id })
+        if (at?.kind === 'item') take(w, pl, at.drop); else if (at?.kind === 'debtor') w.events.push({ t: 'debtor', id: at.id }); else if (at?.kind === 'lode') { if (pl.dig?.id !== at.lode.id) pl.dig = { id: at.lode.id, t: 0 } }
+        else if (at && w.wild) w.events.push({ t: 'home', who: pl.id, walked: true, ...bankHaul(pl) })
         else if (at) w.events.push(boss ? { t: 'say', who: pl.id, text: `${ENEMIES[boss.kind].name} holds the stairs.`, tone: 'bad' } : { t: 'descend' })
       }
+      if (pl.dig) mine(w, pl, inp, dt)
       const tile = Math.floor(pl.y) * w.map.w + Math.floor(pl.x)
       if (tile !== pl.tile) { pl.tile = tile; pl.field = flow(w.map, Math.floor(pl.x), Math.floor(pl.y), w.enemies.some(e => e.hunting) ? 400 : 26) }
     }

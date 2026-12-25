@@ -54,6 +54,8 @@ export function sound(e: GameEvent) {
   else if (e.t === 'swing') tone(320, 120, .09, 'triangle', .05)
   else if (e.t === 'dmg') e.mine ? tone(e.crit ? 260 : 170, 60, .1, 'square', .04) : tone(120, 45, .18, 'sawtooth', .07)
   else if (e.t === 'pickup') { tone(660, 680, .06, 'square', .03); tone(990, 1000, .08, 'square', .03, .06) }
+  else if (e.t === 'chip') { tone(e.kind === 'wood' ? 210 : 880, e.kind === 'wood' ? 110 : 520, .06, 'square', .03); tone(130, 60, .07, 'triangle', .07) }
+  else if (e.t === 'dug') [523, 698, 880].forEach((f, i) => tone(f, f, .16, 'triangle', .05, i * .06))
   else if (e.t === 'level') [392, 494, 587, 784].forEach((f, i) => tone(f, f, .22, 'triangle', .07, i * .09))
   else if (e.t === 'overdue') { tone(70, 38, 1.6, 'sawtooth', .13); tone(74, 36, 1.6, 'sawtooth', .13) }
   else if (e.t === 'dead') { tone(147, 145, 3, 'sine', .16); tone(174, 171, 2.6, 'sine', .08); tone(73, 40, 2.4, 'triangle', .16); if (e.overdue) tone(104, 98, 3.4, 'sine', .12, .5) }

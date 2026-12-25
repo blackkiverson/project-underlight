@@ -1,9 +1,9 @@
 // Characters on this device. Each has its own entry, so one bad save cannot take the others with it.
 import { CLASSES, cleanCarried, cleanProfile, PACK_MAX, upgrade } from '@underlight/shared'
-import type { DebtorId, Drop, Enemy, Item, Profile } from '@underlight/shared'
+import type { DebtorId, Drop, Enemy, Item, Lode, Mats, Profile } from '@underlight/shared'
 
 /** An unfinished trip. Kept so a reload or closed tab costs nothing: the same floor, with the same things dead and dropped. */
-export interface Run { depth: number; seed?: number; pack: Item[]; purse: number; hp: number; town?: boolean; x?: number; y?: number; enemies?: Enemy[]; drops?: Drop[]; debtor?: DebtorId | null; nextId?: number; born?: number; burden?: boolean; spared?: boolean }
+export interface Run { depth: number; seed?: number; pack: Item[]; purse: number; hp: number; town?: boolean; x?: number; y?: number; enemies?: Enemy[]; drops?: Drop[]; debtor?: DebtorId | null; nextId?: number; born?: number; burden?: boolean; spared?: boolean; /** Out in open country, and what was still there to dig. */ wild?: boolean; lodes?: Lode[]; sack?: Mats }
 export interface Saved { p: Profile; run: Run | null; at: number }
 export const SLOTS_MAX = 8
 const PRE = 'underlight.char.', OLD = 'underlight.save.v1', OLDRUN = 'underlight.run.v1'
@@ -35,7 +35,7 @@ const squeeze = async (b: Blob, s: CompressionStream | DecompressionStream, max 
 }
 export async function pack(s: Saved): Promise<string> {
   // the floor itself stays behind: its monsters are drawn afresh on the other side
-  const r = s.run, run = r && { depth: r.town ? 0 : r.depth, pack: r.pack, purse: r.town ? 0 : r.purse, hp: r.hp }
+  const r = s.run, run = r && { depth: r.town || r.wild ? 0 : r.depth, pack: r.pack, sack: r.sack, purse: r.town ? 0 : r.purse, hp: r.hp }
   const bytes = new Uint8Array(await (await squeeze(new Blob([JSON.stringify({ p: s.p, run })]), new CompressionStream('gzip'))).arrayBuffer())
   let t = ''; for (const b of bytes) t += String.fromCharCode(b)
   return 'UL1-' + btoa(t).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')

@@ -10,7 +10,7 @@ import { keepPrefs, prefs } from './prefs.ts'
 import '@fontsource/alegreya-sans/400.css'
 import '@fontsource/alegreya-sans/700.css'
 import './style.css'
-import { canFree, perform, retrain, CLASSES, DEBTORS, ENEMIES, GAME_TITLE, reachable, makePlayer, makeWorld, newProfile, noInput, NPCS, refresh, revive, spawn, step } from '@underlight/shared'
+import { CITY_GATE, MATS, canFree, perform, retrain, CLASSES, DEBTORS, ENEMIES, GAME_TITLE, reachable, makePlayer, makeWorld, newProfile, noInput, NPCS, refresh, revive, spawn, step } from '@underlight/shared'
 import type { Act, ClassId, Enemy, Input, Player, Profile, World } from '@underlight/shared'
 import { heroSprite, Renderer } from './render.ts'
 import { lookOf, starterLook } from './figures.ts'
@@ -32,7 +32,7 @@ let warned = false
 const save = () => {
   if (!live || net) return
   const at = world.depth ? { world, seed, x: me.x, y: me.y, burden: me.burden, spared: me.spared } : gate
-  const run: Run | null = me.dead ? null : at ? { depth: at.world.depth, seed: at.seed, pack: me.pack, purse: me.purse, hp: me.hp / me.s.maxHp, town: !world.depth, x: at.x, y: at.y, burden: at.burden, spared: at.spared, enemies: at.world.enemies, drops: at.world.drops, debtor: at.world.debtor, nextId: at.world.nextId, born: at.world.born } : me.pack.length ? { depth: 0, pack: me.pack, purse: 0, hp: 1 } : null
+  const run: Run | null = me.dead ? null : at ? { depth: at.world.depth, seed: at.seed, pack: me.pack, purse: me.purse, hp: me.hp / me.s.maxHp, town: !world.depth, x: at.x, y: at.y, burden: at.burden, spared: at.spared, enemies: at.world.enemies, drops: at.world.drops, debtor: at.world.debtor, wild: at.world.wild, lodes: at.world.lodes, sack: me.sack, nextId: at.world.nextId, born: at.world.born } : me.pack.length ? { depth: 0, pack: me.pack, purse: 0, hp: 1 } : null
   if (put(me.p, run)) record(me.p); else if (!warned) { warned = true; ui.say('This browser is not letting the game save.', 'bad') }
 }
 
@@ -42,23 +42,25 @@ const ANGLED = 'underlight.angled.v1'; try { view.angled = ui.angled = localStor
 let me: Player = makePlayer(ME, newProfile('bulwark', '')), world: World = makeWorld(0, 1, [me])
 /** Floors already seen load at once. A new one takes a moment to draw, so the loading screen comes down first. */
 const shown = new WeakSet<object>(); let held = 0, since = 0
-const enter = (w: World) => { world = w; ui.toast.replaceChildren(); ui.world = w; ui.me = me; if (!w.depth) ui.shelf = null; view.gate = !w.depth && gate ? GATE : null; ui.gate = gate?.world.depth ?? 0; if (live && !shown.has(w.map)) { shown.add(w.map); drop(w.depth); held = 2; since = performance.now() } }
+const enter = (w: World) => { world = w; ui.toast.replaceChildren(); ui.world = w; ui.me = me; if (!w.depth) ui.shelf = null; view.gate = !w.depth && gate ? GATE : null; ui.gate = gate?.world.depth ?? 0; ui.gateWild = !!gate?.world.wild; if (live && !shown.has(w.map)) { shown.add(w.map); drop(w.depth, w.wild); held = 2; since = performance.now() } }
 /** A fresh floor, or the city. */
-const go = (depth: number) => {
+const go = (depth: number, wild = false) => {
+  if (wild) depth = Math.max(4, me.p.deepest)
   if (depth) gate = null
-  seed = (Math.random() * 2 ** 31) | 0; enter(makeWorld(depth, seed, [me]))
-  if (depth) { me.p.deepest = Math.max(me.p.deepest, depth); me.p.floor = Math.max(me.p.floor, depth); if (depth === 1 && me.p.level < 3) ui.say('Everything you find is a bet until you open a gate home' + (touch.on ? '.' : ' with T.')) }
+  seed = (Math.random() * 2 ** 31) | 0; enter(makeWorld(depth, seed, [me], wild))
+  if (depth && !wild) { me.p.deepest = Math.max(me.p.deepest, depth); me.p.floor = Math.max(me.p.floor, depth); if (depth === 1 && me.p.level < 3) ui.say('Everything you find is a bet until you open a gate home' + (touch.on ? '.' : ' with T.')) }
   save()
 }
 const home = () => { gate = null; revive(me); go(0); ui.open('none') }
 /** Back through the gate: same floor, same place, same things dead. */
 const back = () => { const g = gate; if (!g) return; gate = null; seed = g.seed; g.world.players = { [ME]: me }; me.x = g.x; me.y = g.y; me.tile = -1; me.field = null; me.recall = 0; me.burden = g.burden; me.spared = g.spared; refresh(me); me.hp = Math.min(me.hp, me.s.maxHp); g.world.events = []; enter(g.world); save() }
-const restore = (run: Run): World => { const w = makeWorld(run.depth, run.seed!, []); w.enemies = run.enemies!; w.drops = run.drops!; w.debtor = run.debtor ?? null; w.nextId = run.nextId!; w.born = run.born!; return w }
+const restore = (run: Run): World => { const w = makeWorld(run.depth, run.seed!, [], run.wild); if (run.lodes) w.lodes = run.lodes; w.enemies = run.enemies!; w.drops = run.drops!; w.debtor = run.debtor ?? null; w.nextId = run.nextId!; w.born = run.born!; return w }
 const begin = (p: Profile, run: Run | null = null) => {
   const made = retrain(p); me = makePlayer(ME, p); me.filter = prefs.names; live = true; gate = null
-  if (run) { me.pack = run.pack; me.purse = run.purse; if (run.enemies && run.seed) gate = { world: restore(run), seed: run.seed, x: run.x!, y: run.y!, burden: !!run.burden, spared: !!run.spared } }
+  if (run) { me.pack = run.pack; me.purse = run.purse; me.sack = run.sack ?? {}; if (run.enemies && run.seed) gate = { world: restore(run), seed: run.seed, x: run.x!, y: run.y!, burden: !!run.burden, spared: !!run.spared } }
   if (gate && !run!.town) { back(); me.hp = Math.max(1, me.s.maxHp * run!.hp) } else if (run?.depth && !gate) { go(run.depth); me.hp = Math.max(1, me.s.maxHp * run.hp) } else go(0)
-  ui.open('none'); if (run && world.depth) ui.say(`Back on floor ${world.depth}, with everything you were carrying.`, 'good'); if (!p.deepest) ui.open('help')
+  if (!world.depth) for (const k in me.sack) { const q = k as keyof typeof MATS; me.p.mats[q] = (me.p.mats[q] ?? 0) + me.sack[q]!; delete me.sack[q] }
+  ui.open('none'); if (run && world.depth) ui.say(`${world.wild ? 'Back in the Reach' : `Back on floor ${world.depth}`}, with everything you were carrying.`, 'good'); if (!p.deepest && !run && !p.xp && p.level < 2 && !Object.keys(p.mats).length) ui.open('help')
   for (const [was, now] of made) ui.say(`Classes now have their own gear. Your ${was} became ${now}, just as strong.`, 'good')
 }
 ui.travel = go; ui.back = back
@@ -105,7 +107,7 @@ addEventListener('keydown', e => {
   const t = ({ KeyI: 'gear', KeyP: 'web', KeyH: 'help' } as const)[e.code as 'KeyI']
   if (t) ui.panel === t ? ui.close() : ui.open(t)
   if (e.code === 'KeyL' && ui.panel === 'none') { me.filter = prefs.names = (me.filter + 1) % 3; keepPrefs() }
-  if (e.code === 'KeyV' && ui.panel === 'none' && world.depth) flip()
+  if (e.code === 'KeyV' && ui.panel === 'none' && world.depth && !world.wild) flip()
 })
 addEventListener('keyup', e => keys.delete(e.code))
 addEventListener('blur', () => { keys.clear(); down = guard = false; touch.clear() })
@@ -125,13 +127,17 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { sav
 const nearNpc = () => world.map.props.find(p => p.kind === 'npc' && Math.hypot(p.x - me.x, p.y - me.y) < 1.9)
 const atExit = () => Math.hypot(world.map.exit[0] - me.x, world.map.exit[1] - me.y) < 1.8
 const nameOf = (v: number) => (v < NPCS.length ? NPCS[v]! : DEBTORS[v - NPCS.length]!).name
+const atEast = () => !world.depth && Math.hypot(CITY_GATE[0] - me.x, CITY_GATE[1] - me.y) < 2.2
 const atGate = () => !world.depth && !!gate && Math.hypot(GATE[0] - me.x, GATE[1] - me.y) < 1.5
 function prompt(): string {
   if (ui.panel !== 'none' || me.dead) return ''
   const n = world.depth ? undefined : nearNpc(), at = reachable(world, me)
   if (at?.kind === 'item') return `Pick up ${at.drop.item!.name}`
   if (n) return `Talk to ${nameOf(n.v)}`
-  if (atGate()) return `Go back to floor ${gate!.world.depth}`
+  if (atGate()) return gate!.world.wild ? 'Go back to the Reach' : `Go back to floor ${gate!.world.depth}`
+  if (atEast()) return 'Leave by the East Gate'
+  if (at?.kind === 'lode') return me.dig ? '' : `Dig the ${MATS[at.lode.kind].source}`
+  if (world.wild) return atExit() ? 'Go home to Lanternreach' : ''
   if (at?.kind === 'debtor') return `Speak to ${DEBTORS.find(d => d.id === at.id)!.name}`
   return atExit() ? (world.depth ? `Descend to floor ${world.depth + 1}` : 'Go down the shaft') : ''
 }
@@ -148,7 +154,7 @@ function read(): Input {
   }
   i.use = [down || once.has('LMB'), k('KeyQ'), k('KeyE'), k('KeyR')]; i.dodge = k('ShiftLeft') || k('ShiftRight'); i.block = guard; i.recall = k('KeyT'); i.interact = once.has('KeyF'); i.take = take; take = 0
   if (thumb) { i.use = i.use.map((u, n) => u || thumb!.use[n]!) as Input['use']; i.dodge ||= thumb.dodge; i.recall ||= thumb.recall; i.block ||= thumb.block }
-  if (i.interact && !world.depth && reachable(world, me)?.kind !== 'item') { const n = nearNpc(); if (n) { ui.npc = n.v; ui.line++; ui.open('npc') } else if (atGate()) back(); else if (atExit()) ui.open('shaft'); return noInput() }
+  if (i.interact && !world.depth && reachable(world, me)?.kind !== 'item') { const n = nearNpc(); if (n) { ui.npc = n.v; ui.line++; ui.open('npc') } else if (atGate()) back(); else if (atEast()) ui.open('reach'); else if (atExit()) ui.open('shaft'); return noInput() }
   return i
 }
 
@@ -163,7 +169,7 @@ function conduct(dt: number) {
   const goal = dread > 0 ? (od ? Math.max(.15, Math.min(1, 1.25 - od.d / 14)) : .15) : Math.min(1, world.enemies.filter(e => e.state !== 'idle' && away(e) < 12).length / 10)
   heat += (goal - heat) * Math.min(1, dt * (goal > heat ? 2.5 : .5))
   const boss = world.enemies.some(e => ENEMIES[e.kind].boss && e.state !== 'idle')
-  score({ mode: dread > 0 ? 'overdue' : boss ? 'boss' : 'dungeon', mood: { area, heat, kind, solo: false } }, quiet)
+  score({ mode: dread > 0 ? 'overdue' : boss ? 'boss' : world.wild ? 'wild' : 'dungeon', mood: { area: world.wild ? 0 : area, heat, kind, solo: false } }, quiet)
 }
 
 /** What the server needs to know differently: which item you meant, and that there is no gate home here. */
@@ -196,11 +202,11 @@ function frame(now: number) {
     else if (e.t === 'level') { ui.say(`Level ${me.p.level}. A point for the web.`, 'good'); save() }
     else if (e.t === 'overdue') ui.say(`Overdue ${e.name}. Run, or risk everything.`, 'dread')
     else if (e.t === 'pickup') { save(); if (e.item) ui.say(e.item.name, e.item.rarity > 1 ? 'good' : 'plain') }
-    else if (e.t === 'home') { gate = { world, seed, x: me.x, y: me.y, burden: false, spared: me.spared }; revive(me); go(0); ui.open('none'); if (me.pack.length) ui.say(`The vault is full. You are still carrying ${me.pack.length}.`, 'bad'); ui.say(`Your gate is open. Banked ${e.items} item${e.items === 1 ? '' : 's'} and ${e.gold} gold.`, 'good') }
+    else if (e.t === 'home') { gate = e.walked ? null : { world, seed, x: me.x, y: me.y, burden: false, spared: me.spared }; revive(me); go(0); ui.open('none'); if (me.pack.length) ui.say(`The vault is full. You are still carrying ${me.pack.length}.`, 'bad'); ui.say(`${e.walked ? 'Home.' : 'Your gate is open.'} Banked ${e.items} item${e.items === 1 ? '' : 's'}, ${e.gold} gold${e.mats ? ` and ${e.mats} material${e.mats === 1 ? '' : 's'}` : ''}.`, 'good') }
     else if (e.t === 'debtor') { ui.held = e.id; ui.open('debtor') }
     else if (e.t === 'returned') ui.say(`${e.name} is dead. Your things are yours again.`, 'good')
     else if (e.t === 'descend') { go(world.depth + 1); break }
-    else if (e.t === 'dead') { save(); ui.dead(e.overdue, e.lost, e.gold, e.by, net ? () => { net?.rise(); ui.open('none') } : home) }
+    else if (e.t === 'dead') { save(); ui.dead(e.overdue, e.lost, e.gold, e.by, e.mats ?? {}, net ? () => { net?.rise(); ui.open('none') } : home) }
   }
   const n = world.depth ? undefined : nearNpc()
   if (ui.panel !== 'none' && touch.on) touch.clear()

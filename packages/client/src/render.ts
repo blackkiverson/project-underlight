@@ -1,4 +1,4 @@
-import { CLASSES, DEBTORS, SHIELD, stamMax, ENEMIES, NPCS, RARITY_COLOUR, rnd, solidAt, WICK } from '@underlight/shared'
+import { CLASSES, DEBTORS, SHIELD, stamMax, ENEMIES, NPCS, RARITY_COLOUR, rnd, solidAt, WICK, MATS } from '@underlight/shared'
 import { prefs } from './prefs.ts'
 import type { ClassId, DebtorId, Element, Enemy, GameEvent, GameMap, Prop, World } from '@underlight/shared'
 import { creature, DIRS, facing, FOLK, hero, person, towns } from './cast.ts'
@@ -11,7 +11,7 @@ import type { DungeonArt } from './dungeon.ts'
 import { turnEvent, turnOf, turnWorld } from './turn.ts'
 import type { Turn } from './turn.ts'
 import { cityProp, hash, paintCity, richBush, richTree } from './scenery.ts'
-import { chimney, clutter, house } from './village.ts'
+import { chimney, clutter, house, arch, lode } from './village.ts'
 import type { Ctx, Sprite } from './sprites.ts'
 
 export const EL_COLOUR: Record<Element, string> = { phys: '#f1ead8', fire: '#ff8b3d', frost: '#9fe3ff', storm: '#ffe45e', radiant: '#fff0b0', void: '#c58bff' }
@@ -130,6 +130,8 @@ export class Renderer {
       if (e.kind === 'burst') this.burst(e.x, e.y, 18, col); if (e.kind === 'nova') this.burst(e.x, e.y, 14, col, e.r)
     } else if (e.t === 'heal') { if (e.n > 0) this.texts.push({ x: e.x, y: e.y - .6, s: `+${e.n}`, col: '#8ff08a', t: 0, big: false }) }
     else if (e.t === 'parry') { this.texts.push({ x: e.x, y: e.y - 1.5, s: 'PARRY', col: '#ffffff', t: 0, big: true }); this.burst(e.x, e.y, 12, '#ffffff') }
+    else if (e.t === 'chip') this.burst(e.x, e.y - .3, 6, MATS[e.kind].colour, .4)
+    else if (e.t === 'dug') { this.texts.push({ x: e.x, y: e.y - 1.4, s: `+${e.n} ${MATS[e.kind].name}`, col: MATS[e.kind].colour, t: -.5, big: false }); this.burst(e.x, e.y - .4, 14, MATS[e.kind].colour, .5) }
     else if (e.t === 'nearmiss') { this.texts.push({ x: e.x, y: e.y - 1.5, s: 'NEAR MISS', col: '#f2d25c', t: -.4, big: true }); this.burst(e.x, e.y, 20, '#f2d25c') }
     else if (e.t === 'snared') { this.texts.push({ x: e.x, y: e.y - 1.5, s: 'HELD, DASH!', col: '#ffd9a0', t: -.3, big: true }); this.burst(e.x, e.y, 12, '#d4ccbd') }
     else if (e.t === 'level') this.shake = 2
@@ -143,14 +145,14 @@ export class Renderer {
     if (!prefs.shake) this.shake = 0
     this.turn = this.angled && real.map.kind === 'dungeon' ? turnOf(real.map) : null
     const w = this.turn ? turnWorld(real, this.turn) : real
-    const { c, lc } = this, m = w.map, pl = w.players[me]!, city = m.kind === 'city', B = bandOf(Math.max(1, w.depth)), time = w.time
+    const { c, lc } = this, m = w.map, pl = w.players[me]!, city = m.kind !== 'dungeon', town = m.kind === 'city', B = bandOf(Math.max(1, w.depth)), time = w.time
     if (this.map !== m) { this.map = m; this.size(); this.art = city ? null : this.painted.get(m) ?? paintDungeon(real.map, w.depth, this.turn); if (this.art) this.painted.set(m, this.art); this.ground = this.art?.base ?? paintCity(m); this.fx = []; this.stains = []; this.motes = []; this.texts = []; this.labels = []; this.facingOf.clear(); this.jobs = []; this.houses = m.props.filter(p => p.kind === 'house'); this.walkers = []
-      if (city) { const f = Object.values(pl.p.folk), n = Math.max(3, 9 + f.filter(q => q === 'freed').length * 3 - f.filter(q => q === 'taken').length * 3), r0 = { s: 5 }; for (let i = 0, t = 0; i < n && t < 4000; t++) { const x = 4 + rnd(r0) * (m.w - 8), y = 4 + rnd(r0) * (m.h - 8); if (m.ground[Math.floor(y) * m.w + Math.floor(x)] && !solidAt(m, x, y)) this.walkers.push({ x, y, tx: x, ty: y, wait: rnd(r0) * 4, d: 2, n: i++ }) } }
+      if (town) { const f = Object.values(pl.p.folk), n = Math.max(3, 9 + f.filter(q => q === 'freed').length * 3 - f.filter(q => q === 'taken').length * 3), r0 = { s: 5 }; for (let i = 0, t = 0; i < n && t < 4000; t++) { const x = 4 + rnd(r0) * (m.w - 8), y = 4 + rnd(r0) * (m.h - 8); if (m.ground[Math.floor(y) * m.w + Math.floor(x)] && !solidAt(m, x, y)) this.walkers.push({ x, y, tx: x, ty: y, wait: rnd(r0) * 4, d: 2, n: i++ }) } }
       else for (const k of new Set(w.enemies.map(e => e.kind))) for (let d = 0; d < DIRS; d++) for (const q of [6, 0, 1, 2, 3, 4, 5, 10, 11, 12, 7, 8, 9]) this.jobs.push(() => { solid(`e${k}${q}.${d}`, () => creature(k, q, d)) })
       this.camX = pl.x * T - this.W / 2; this.camY = pl.y * T - this.H / 2 }
     // draw creatures nobody has seen yet a few at a time, so a waking crowd never causes a stutter
     for (const t0 = performance.now(); this.jobs.length && performance.now() - t0 < 3;) this.jobs.shift()!()
-    if (city) this.stroll(m, dt, time)
+    if (town) this.stroll(m, dt, time)
     const look = pl.dead ? 0 : 18, k = Math.min(1, dt * 7)
     this.camX += (Math.max(0, Math.min(Math.max(0, m.w * T - this.W), pl.x * T + pl.fx * look - this.W / 2)) - this.camX) * k
     const lift = this.touch ? this.H * (this.H > this.W ? .13 : .05) : 0, spare = city ? 0 : lift * 2
@@ -229,6 +231,8 @@ export class Renderer {
           list.push({ y: p.y, f: () => { if (this.depth(pl.x, pl.y) < p.y && pl.y > p.y - p.h / 2 - 5 && Math.abs(pl.x - p.x) < p.w / 2 + 1) c.globalAlpha = .42; put(s, p.x, p.y); c.globalAlpha = 1 } })
           if (p.mood === 'lit') { glow.push([p.x, p.y + 1, '#ffb765', 44]); list.push({ y: p.y + 3, f: () => { for (let i = 0; i < 6; i++) { const u = (time * .16 + i / 6 + p.x * .37) % 1, X = p.x * T + ox + sx + Math.sin(u * 4 + p.y) * 3 + u * 16, Y = p.y * T + oy + sy - u * 42; c.globalAlpha = .34 * Math.sin(Math.min(1, u * 3) * 1.57) * (1 - u); disc(c, X, Y, 2 + u * 7, 2 + u * 5, '#e9e4ea') } c.globalAlpha = 1 } }) }
           break }
+        case 'arch': list.push({ y: p.y, f: () => put(solid('arch', arch), p.x, p.y) }); glow.push([p.x, p.y - 2.6, '#ffdf8a', town ? 60 : 120]); break
+        case 'menhir': at(solid(`menhir${p.v}`, () => clutter('menhir', p.v)!)); glow.push([p.x, p.y - 1, '#7df0d2', 46]); break
         case 'shaft': at(get('shaft', shaft), 23, 26); glow.push([30, 20, '#ffcf6a', 120]); break
         case 'npc': {
           const id = p.v < NPCS.length ? NPCS[p.v]!.id : DEBTORS[p.v - NPCS.length]!.id, d = near === String(p.v) ? facing(pl.x - p.x, pl.y - p.y) : [2, 1, 3, 1, 1, 2, 3][p.v % 7]!, q = Math.floor(time * 2.4 + p.v) % 4, s = solid(`npc${id}${q}${d}`, () => person(FOLK[id]!, {}, 'i' + q, d))
@@ -253,7 +257,7 @@ export class Renderer {
       }
     }
     const swirl = (x: number, y: number, col: string) => { glow.push([x, y - 1, col, 84]); list.push({ y, f: () => { const X = x * T + ox, Y = y * T + oy - 20; shadow(x, y, 13); disc(c, X, Y, 14, 22, '#1b1a35'); disc(c, X, Y, 12, 20, '#0f3b48'); disc(c, X, Y, 8, 14, '#1f7f7c'); for (let i = 0; i < 60; i++) { const a = i * 2.4 + time * 2.2, q = Math.sqrt(i / 60); R(c, X + Math.cos(a) * q * 11, Y + Math.sin(a) * q * 18, 2, 2, i % 5 === 0 ? '#ffffff' : q > .8 ? col : shade(col, -.45 + q * .4)) } for (let i = 0; i < 26; i++) { const a = i / 26 * 6.283; R(c, X + Math.cos(a) * 12 - 1, Y + Math.sin(a) * 19.5 - 1, 2, 3, i % 2 ? '#fff6d8' : col) } } }) }
-    if (city) {
+    if (town) {
       for (const k of this.walkers) { if (!vis(k.x, k.y)) continue; const pose = k.wait > 0 ? 'i' + Math.floor(time * 2 + k.n) % 4 : 'w' + Math.floor(time * 7 + k.n) % 6, s = solid(`t${k.n}${pose}${k.d}`, () => person(towns(k.n), {}, pose, k.d)); list.push({ y: this.depth(k.x, k.y), f: () => { shadow(k.x, k.y, 6); put(s, k.x, k.y) } }) }
       for (let i = 0; i < 12; i++) { const u = (time * .5 + i * .618) % 1, n = Math.floor(time * .5 + i * .618), x = 48 + hash(n, i, 1) * 12, y = 37 + hash(n, i, 2) * 6; if (m.ground[Math.floor(y) * m.w + Math.floor(x)] === 2 && m.ground[Math.floor(y - .4) * m.w + Math.floor(x)] === 2) { c.globalAlpha = Math.sin(u * 3.14) * .8; R(c, x * T + ox - u * 4, y * T + oy, 3 + u * 5, 1, '#d8fbf0'); c.globalAlpha = 1 } }
       if (this.gate) swirl(this.gate[0], this.gate[1], '#7df0d2')
@@ -264,6 +268,11 @@ export class Renderer {
       const [x, y] = m.cell, q = Math.floor(time * 1.4) % 4, s = debtorSprite(w.debtor, facing(pl.x - x, pl.y - y), 'i' + q); glow.push([x, y - 1, '#ffe2b0', 92])
       for (let i = 0; i < 30; i++) { const a = i / 30 * 6.283; R(c, x * T + ox + Math.cos(a) * 24 - 1, y * T + oy + Math.sin(a) * 18 - 1, i % 5 === 4 ? 3 : 1, 3, '#e9c27a') }
       list.push({ y, f: () => { shadow(x, y, 7); put(s, x, y); for (const k of [-1, 1]) for (let i = 0; i < 9; i++) R(c, x * T + ox + k * (5 + i * 2.2), y * T + oy - 9 + Math.sin(i / 8 * 3.14) * 5 + i * .9, 2, i % 2 ? 1 : 2, i % 2 ? '#6d6876' : '#b5b0bc'); const b = Math.round(Math.sin(time * 3) * 1.4); R(c, x * T + ox - 1, y * T + oy - 44 + b, 3, 6, '#ffe08a'); R(c, x * T + ox - 1, y * T + oy - 37 + b, 3, 2, '#ffe08a') } })
+    }
+    for (const o of w.lodes) {
+      if (!vis(o.x, o.y)) continue
+      const M = MATS[o.kind], spent = o.left <= 0, hit = pl.dig?.id === o.id ? Math.round(Math.sin(pl.dig.t * 18.5) * 1.2) / T : 0
+      list.push({ y: o.y, f: () => { shadow(o.x, o.y, 13); put(solid(`lode${o.kind}${spent}`, () => lode(o.kind, spent)), o.x + hit, o.y) } }); if (!spent) glow.push([o.x, o.y - .5, M.colour, o.kind === 'iron' ? 34 : 58])
     }
     for (const d of w.drops) {
       const b = Math.round(Math.abs(Math.sin(d.t * 3)) * 3), col = d.item ? ['#c9c4b4', '#7ecb7a', '#6db4ea', '#e9b44c', '#e2607f'][d.item.rarity]! : '#f0c94f'
@@ -313,16 +322,17 @@ export class Renderer {
       const best = Math.max(0, ...Object.values(p.p.gear).map(i => i!.rarity)); if (best > 2) glow.push([p.x, p.y - .8, best > 3 ? '#e2607f' : '#e9b44c', 46])
       list.push({ y: city ? this.depth(p.x, p.y) : p.y, f: () => {
         shadow(p.x, p.y, 8)
-        if (!city && !p.dead) { c.globalAlpha = .6; c.strokeStyle = CLASSES[p.p.cls].colour; c.lineWidth = 1; c.beginPath(); c.ellipse(p.x * T + ox, p.y * T + oy, 12, 6, 0, 0, 7); c.stroke(); c.globalAlpha = 1 }
+        if (!town && !p.dead) { c.globalAlpha = .6; c.strokeStyle = CLASSES[p.p.cls].colour; c.lineWidth = 1; c.beginPath(); c.ellipse(p.x * T + ox, p.y * T + oy, 12, 6, 0, 0, 7); c.stroke(); c.globalAlpha = 1 }
         if (p.dead) { c.save(); c.translate(Math.round(p.x * T + ox), Math.round(p.y * T + oy)); c.rotate(Math.PI / 2); c.drawImage(s, -s.width * .42, -s.height / 2); c.restore(); return }
         if (p.dash > 0) for (let i = 1; i < 4; i++) { c.globalAlpha = .3 / i; put(s, p.x - p.dvx * .02 * i, p.y - p.dvy * .02 * i); c.globalAlpha = 1 }
         if (p.dash > 0 && p.dashSkill?.slam) { c.save(); c.translate(Math.round(p.x * T + ox), Math.round(p.y * T + oy - 13)); c.rotate((1 - p.dash / .38) * 6.283 * (p.dvx < 0 ? -1 : 1)); c.drawImage(s, -s.width / 2, -s.ay + 13); c.restore(); if (dt) this.burst(p.x, p.y + .1, 1, '#b9a68c', .4) }
         else put(s, p.x, p.y - (p.air ? Math.sin((1 - p.air.t / p.air.total) * Math.PI) * 6 : 0))
-        const cap = stamMax(p.p); if (cap && !city && (p.block || p.stam < cap - .5 || p.guardDown > 0)) { const bx = Math.round(p.x * T + ox) - 11, by = Math.round(p.y * T + oy) + 8, down = p.guardDown > 0; R(c, bx - 1, by - 1, 24, 5, '#0d0b12'); R(c, bx, by, 22 * (down ? 1 - p.guardDown / SHIELD.broken : p.stam / cap), 3, down ? '#7b6f80' : p.stam < cap * .3 ? '#ff8b5a' : '#9fd6f2') }
+        const cap = stamMax(p.p); if (cap && !town && (p.block || p.stam < cap - .5 || p.guardDown > 0)) { const bx = Math.round(p.x * T + ox) - 11, by = Math.round(p.y * T + oy) + 8, down = p.guardDown > 0; R(c, bx - 1, by - 1, 24, 5, '#0d0b12'); R(c, bx, by, 22 * (down ? 1 - p.guardDown / SHIELD.broken : p.stam / cap), 3, down ? '#7b6f80' : p.stam < cap * .3 ? '#ff8b5a' : '#9fd6f2') }
         if (p.block) { const a = Math.atan2(p.fy, p.fx), hot = p.blockT < SHIELD.perfect; for (let i = -9; i <= 9; i++) { const an = a + i * .13; c.globalAlpha = (hot ? .95 : .5) * (1 - Math.abs(i) / 12); R(c, p.x * T + ox + Math.cos(an) * 17, p.y * T + oy - 12 + Math.sin(an) * 14, 2, 3, hot ? '#fff0b8' : '#9fd6f2') } c.globalAlpha = 1 }
         const ring = p.buffs.guard > 0 ? '#9fe3ff' : p.buffs.rage > 0 ? '#ff6b55' : p.buffs.lucky > 0 ? '#f2d25c' : p.buffs.parry > 0 ? '#ffffff' : ''
         if (ring) for (let i = 0; i < 8; i++) R(c, p.x * T + ox + Math.cos(time * 3 + i * .785) * 13, p.y * T + oy - 10 + Math.sin(time * 3 + i * .785) * 8, 2, 2, ring)
         if (p.barrier > 0) { c.globalAlpha = .3; c.fillStyle = c.strokeStyle = p.p.cls === 'haemancer' ? '#ff5c78' : '#ffe9a8'; c.lineWidth = 1; c.beginPath(); c.ellipse(p.x * T + ox, p.y * T + oy - 16, 16, 23, 0, 0, 7); c.fill(); c.globalAlpha = .85; c.stroke(); c.globalAlpha = 1 }
+        if (p.dig) { const o = w.lodes.find(q => q.id === p.dig!.id), q = o ? Math.min(1, p.dig.t / MATS[o.kind].dig) : 0, bx = Math.round(p.x * T + ox) - 14, by = Math.round(p.y * T + oy) - 47; R(c, bx - 1, by - 1, 30, 6, '#0d0b12'); R(c, bx, by, 28 * q, 4, o ? MATS[o.kind].colour : '#fff') }
         if (p.recall > 0) { const q = p.recall / 2.5; for (let i = 0; i < 26; i++) { const a = i / 26 * 6.283 + time * 2; if (i / 26 < q) R(c, p.x * T + ox + Math.cos(a) * 17, p.y * T + oy + Math.sin(a) * 9, 2, 2, '#7df0d2') } c.globalAlpha = .4; R(c, p.x * T + ox - 9, p.y * T + oy - 90 * p.recall / 2.5, 18, 90 * p.recall / 2.5, '#ffe9a8'); c.globalAlpha = 1 }
       } })
       glow.push([p.x, p.y - .6, '#ffe2b0', 112])
@@ -440,14 +450,14 @@ export class Renderer {
     }
     this.fx = this.fx.filter(f => f.t < f.life)
     // ambient: pollen in the city, drifting sparks below
-    if (Math.random() < .35) this.motes.push({ x: (this.camX + Math.random() * this.W) / T, y: (this.camY + Math.random() * this.H) / T, vx: .3 + Math.random() * .3, vy: city ? .15 : -.35, t: 0, life: 3, col: city ? '#fff6cf' : B.lamp, g: 0 })
+    if (Math.random() < .35) this.motes.push({ x: (this.camX + Math.random() * this.W) / T, y: (this.camY + Math.random() * this.H) / T, vx: .3 + Math.random() * .3, vy: city ? .15 : -.35, t: 0, life: 3, col: town ? '#fff6cf' : city ? '#c8ff9a' : B.lamp, g: 0 })
     for (const p of this.motes) { p.t += dt; p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.life > 2) c.globalAlpha = Math.sin(p.t / p.life * Math.PI) * .7; R(c, p.x * T + ox, p.y * T + oy, 1 + (p.g > 0 ? 1 : 0), 1 + (p.g > 0 ? 1 : 0), p.col); c.globalAlpha = 1 }
     this.motes = this.motes.filter(p => p.t < p.life)
 
     // light map
-    lc.globalCompositeOperation = 'source-over'; lc.fillStyle = city ? '#efe2d0' : B.amb; lc.fillRect(0, 0, this.W, this.H); lc.globalCompositeOperation = 'lighter'
+    lc.globalCompositeOperation = 'source-over'; lc.fillStyle = town ? '#efe2d0' : city ? '#7f86b4' : B.amb; lc.fillRect(0, 0, this.W, this.H); lc.globalCompositeOperation = 'lighter'
     if (this.art) { lc.imageSmoothingEnabled = true; for (let i = 0; i < 2; i++) lc.drawImage(this.art.heat, ox, oy, this.art.heat.width * 8, this.art.heat.height * 8); lc.imageSmoothingEnabled = false }
-    for (const [x, y, col, r] of glow.filter(g => g[3] >= 4)) { const X = x * T + ox, Y = y * T + oy; if (X < -r || Y < -r || X > this.W + r || Y > this.H + r) continue; lc.globalAlpha = city ? .18 + Math.sin(time * 7 + x * 3) * .02 : .82 + Math.sin(time * 9 + x * 3) * .05 + Math.sin(time * 5.3 + y * 5) * .06; lc.drawImage(light(col, r), Math.round(X - r), Math.round(Y - r)) }
+    for (const [x, y, col, r] of glow.filter(g => g[3] >= 4)) { const X = x * T + ox, Y = y * T + oy; if (X < -r || Y < -r || X > this.W + r || Y > this.H + r) continue; lc.globalAlpha = town ? .18 + Math.sin(time * 7 + x * 3) * .02 : .82 + Math.sin(time * 9 + x * 3) * .05 + Math.sin(time * 5.3 + y * 5) * .06; lc.drawImage(light(col, r), Math.round(X - r), Math.round(Y - r)) }
     lc.globalAlpha = 1
     c.globalCompositeOperation = 'multiply'; c.drawImage(lc.canvas, 0, 0)
     if (this.art) {
@@ -455,11 +465,11 @@ export class Renderer {
       for (const [x, y, v] of beams) { const X = Math.round(x * T + ox), Y = Math.round(y * T + oy), col = SHAFT[areaOf(w.depth)]!; const g = c.createLinearGradient(0, Y - 150, 0, Y + 10); g.addColorStop(0, col + '00'); g.addColorStop(.6, col + 'aa'); g.addColorStop(1, col); c.fillStyle = g; for (let i = 0; i < 4; i++) { c.globalAlpha = .06 + Math.sin(time * .6 + i + v) * .018; const a = i * 5; c.beginPath(); c.moveTo(X - 26 + a + 46, Y - 170); c.lineTo(X + 26 - a + 46, Y - 170); c.lineTo(X + 34 - a, Y + 10); c.lineTo(X - 34 + a, Y + 10); c.fill() } }
       c.globalAlpha = 1
     }
-    if (!city) { c.globalCompositeOperation = 'lighter'; c.globalAlpha = .1; for (const [x, y, col, r] of glow.filter(g => g[3] >= 4)) if (col !== '#ffe2b0') c.drawImage(light(col, r), Math.round(x * T + ox - r), Math.round(y * T + oy - r)); c.globalAlpha = 1 }
+    if (!town) { c.globalCompositeOperation = 'lighter'; c.globalAlpha = .1; for (const [x, y, col, r] of glow.filter(g => g[3] >= 4)) if (col !== '#ffe2b0') c.drawImage(light(col, r), Math.round(x * T + ox - r), Math.round(y * T + oy - r)); c.globalAlpha = 1 }
     c.globalCompositeOperation = 'source-over'
-    const vg = c.createRadialGradient(this.W / 2, this.H / 2, this.H * .45, this.W / 2, this.H / 2, Math.max(this.W, this.H) * .62); vg.addColorStop(0, 'rgba(6,5,20,0)'); vg.addColorStop(1, city ? 'rgba(20,34,50,.35)' : 'rgba(6,5,20,.72)'); c.fillStyle = vg; c.fillRect(0, 0, this.W, this.H)
+    const vg = c.createRadialGradient(this.W / 2, this.H / 2, this.H * .45, this.W / 2, this.H / 2, Math.max(this.W, this.H) * .62); vg.addColorStop(0, 'rgba(6,5,20,0)'); vg.addColorStop(1, town ? 'rgba(20,34,50,.35)' : city ? 'rgba(10,12,38,.66)' : 'rgba(6,5,20,.72)'); c.fillStyle = vg; c.fillRect(0, 0, this.W, this.H)
 
-    if (this.mark && !city) {
+    if (this.mark && !town) {
       const [ax, ay] = this.at(this.mark.x, this.mark.y), X = ax * T + ox, Y = ay * T + oy, r = this.mark.r * T, x0 = pl.x * T + ox, y0 = pl.y * T + oy, n = Math.hypot(X - x0, Y - y0); c.fillStyle = this.mark.line ? '#fff4cf' : '#ffd97a'
       if (this.mark.line) for (let d = 14; d < n - r; d += 7) c.fillRect(Math.round(x0 + (X - x0) * d / n) - 1, Math.round(y0 + (Y - y0) * d / n) - 1, 2, 2)
       for (let i = 0, k = Math.max(10, Math.round(r * 1.6)); i < k; i++) { const a = i / k * 6.283 + time * .8; if (this.mark.line || i % 5 < 3) c.fillRect(Math.round(X + Math.cos(a) * r), Math.round(Y + Math.sin(a) * r * (this.mark.line ? 1 : .6)), 1, 1) }

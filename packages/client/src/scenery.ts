@@ -78,7 +78,7 @@ export function cityProp(kind: string, v: number): Sprite | null {
 const rgb = (h: string) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255] as const }
 export function paintCity(m: GameMap): Sprite {
   const W = m.w * T, H = m.h * T
-  const GRASS = ['#28573a', '#35693c', '#477d3f', '#5d9143', '#78a54a'].map(rgb), DIRT = ['#8f7152', '#a98a60', '#bfa06d', '#d0b57f', '#e2cc98'].map(rgb)
+  const wild = m.kind === 'wild', GRASS = (wild ? ['#2c4a48', '#3a5b4c', '#4f6d4c', '#6d7f50', '#96955a'] : ['#28573a', '#35693c', '#477d3f', '#5d9143', '#78a54a']).map(rgb), DIRT = (wild ? ['#6a5850', '#7f6b5c', '#94806a', '#a8957b', '#bfae93'] : ['#8f7152', '#a98a60', '#bfa06d', '#d0b57f', '#e2cc98']).map(rgb)
   const STONE = ['#77706f', '#8b8179', '#a09382', '#b4a68e', '#c6b99c', '#8d8f88'].map(rgb), WATER = ['#1f5670', '#2a7086', '#3a8c99', '#5bacab', '#a5dcc9'].map(rgb)
   const GAP = rgb('#453f48'), MOSS = rgb('#4f7a40'), LIP = rgb('#214a35'), BANK = rgb('#6a5c50')
   const at = (px: number, py: number) => { const x = Math.floor((px + (noise(px / 13, py / 13, 1) - .5) * 20) / T), y = Math.floor((py + (noise(px / 13, py / 13, 2) - .5) * 20) / T); return x < 0 || y < 0 || x >= m.w || y >= m.h ? 0 : m.ground[y * m.w + x]! }
@@ -114,6 +114,6 @@ export function paintCity(m: GameMap): Sprite {
     }
     c.putImageData(img, 0, 0)
     // blades and tiny flowers over the grass
-    for (let i = 0; i < 9000; i++) { const x = Math.floor(hash(i, 1, 31) * W), y = Math.floor(hash(i, 2, 31) * H); if (at(x, y) !== 0 || at(x, y + 5) !== 0) continue; const dark = mask[(y * W + x) * 4 + 3]! > 90, t = hash(i, 3, 31); R(c, x, y, 1, 3, dark ? '#1f4a40' : t < .5 ? '#8fbb55' : '#2f6a3c'); R(c, x + 1, y + 1, 1, 2, dark ? '#18393a' : '#4a8742'); if (t > .93 && !dark) { R(c, x, y - 1, 2, 2, ['#fff2c9', '#f27f8f', '#ffd76a'][i % 3]!) } }
+    for (let i = 0; i < W * H / 95; i++) { const x = Math.floor(hash(i, 1, 31) * W), y = Math.floor(hash(i, 2, 31) * H); if (at(x, y) !== 0 || at(x, y + 5) !== 0) continue; const dark = mask[(y * W + x) * 4 + 3]! > 90, t = hash(i, 3, 31); R(c, x, y, 1, 3, dark ? '#1f4a40' : t < .5 ? '#8fbb55' : '#2f6a3c'); R(c, x + 1, y + 1, 1, 2, dark ? '#18393a' : '#4a8742'); if (t > .93 && !dark) { R(c, x, y - 1, 2, 2, ['#fff2c9', '#f27f8f', '#ffd76a'][i % 3]!) } }
   })
 }

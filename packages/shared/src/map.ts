@@ -2,14 +2,15 @@ import { between, int, pick, rnd } from './profile.ts'
 import type { Rng } from './profile.ts'
 import { DEBTORS, dungeonOf, NPCS } from './content.ts'
 import type { DebtorId, Fate } from './content.ts'
+import type { Lode } from './wild.ts'
 
 /** solid: 0 walkable, 1 wall (blocks sight), 2 low obstacle (blocks movement only) */
 export interface Prop { kind: string; x: number; y: number; w: number; h: number; v: number; /** Houses: how far the building is turned, whose it is, and how it looks. */ a?: number; owner?: DebtorId; mood?: 'dark' | 'lit' | 'shut' }
 /** A crowd: where it stands, and room for each member. */
 export interface Pack { x: number; y: number; spots: [number, number][] }
 export interface GameMap {
-  kind: 'city' | 'dungeon'; w: number; h: number; solid: Uint8Array; ground: Uint8Array
-  props: Prop[]; start: [number, number]; exit: [number, number]; packs: Pack[]; /** Somewhere quiet, for whoever is being held here. */ cell: [number, number]
+  kind: 'city' | 'dungeon' | 'wild'; w: number; h: number; solid: Uint8Array; ground: Uint8Array
+  props: Prop[]; start: [number, number]; exit: [number, number]; packs: Pack[]; /** Somewhere quiet, for whoever is being held here. */ cell: [number, number]; /** Where there is something to dig, before anyone has. */ lodes?: Lode[]
 }
 export const GROUND = { grass: 0, dirt: 1, cobble: 2, water: 3, floor: 4, moss: 5, rune: 6 } as const
 export const solidAt = (m: GameMap, x: number, y: number) => {
@@ -93,6 +94,7 @@ export function flow(m: GameMap, sx: number, sy: number, limit = 24): Int16Array
 
 /** Inside a house turned by its angle, with a little to spare. */
 export const inHouse = (p: Prop, x: number, y: number, pad = 0) => { const dx = x - p.x, dy = y - p.y, c = Math.cos(p.a ?? 0), s = Math.sin(p.a ?? 0); return Math.abs(dx * c + dy * s) < p.w / 2 + pad && Math.abs(-dx * s + dy * c) < p.h / 2 + pad }
+/** The way out to open country, at the end of the east road. */ export const CITY_GATE: [number, number] = [60, 28]
 export type Folk = Partial<Record<DebtorId, Fate>>
 export function makeCity(folk: Folk = {}): GameMap {
   const w = 64, h = 52, r: Rng = { s: 77 }
@@ -121,6 +123,7 @@ export function makeCity(folk: Folk = {}): GameMap {
   }
   const spots: [number, number][] = [[33.5, 13.2], [46.4, 14.4], [16.5, 16.5], [10.5, 28.4]]
   NPCS.forEach((_, i) => m.props.push({ kind: 'npc', x: spots[i]![0], y: spots[i]![1], w: 1, h: 1, v: i }))
+  m.props.push({ kind: 'arch', x: CITY_GATE[0], y: CITY_GATE[1] - .6, w: 3, h: 1, v: 1 })
   const homes: Record<DebtorId, [number, number]> = { maren: [48.6, 36.4], orr: [15.5, 38.8], pell: [26, 36], wenna: [9.8, 36.8], ilse: [28.5, 47.5], corin: [35.5, 42.6] }
   DEBTORS.forEach((d, i) => { if (folk[d.id] === 'freed') m.props.push({ kind: 'npc', x: homes[d.id][0], y: homes[d.id][1], w: 1, h: 1, v: NPCS.length + i }) })
   const single = (kind: string, x: number, y: number, v = 0, solid = true) => { m.props.push({ kind, x: x + .5, y: y + .9, w: 1, h: 1, v }); if (solid) block(x, y, 1, 1) }
@@ -140,7 +143,7 @@ export function makeCity(folk: Folk = {}): GameMap {
   for (let x = 45; x < 62; x++) if (x < 50 || x > 52) single('fence', x, 46)
   const lamps: [number, number, DebtorId?][] = [[26, 19], [38, 18], [26, 29], [37, 31], [18, 24], [47, 23], [35, 11], [14, 35, 'orr'], [20, 41, 'orr'], [27, 40, 'orr'], [44, 35, 'maren'], [25, 38, 'pell']]
   for (const [x, y, o] of lamps) if (!m.solid[y * w + x]) single('streetlamp', x, y, o && folk[o] !== 'freed' ? 1 : 0)
-  const free = (x: number, y: number) => m.ground[y * w + x] === GROUND.grass && !m.solid[y * w + x] && !m.props.some(p => (p.kind === 'npc' && Math.hypot(p.x - x, p.y - y) < 2.5) || (p.kind === 'house' && inHouse(p, x + .5, y + .5, 1.2)))
+  const free = (x: number, y: number) => m.ground[y * w + x] === GROUND.grass && !m.solid[y * w + x] && !m.props.some(p => (p.kind === 'npc' && Math.hypot(p.x - x, p.y - y) < 2.5) || (p.kind === 'arch' && Math.hypot(p.x - x, p.y - y) < 4.2) || (p.kind === 'house' && inHouse(p, x + .5, y + .5, 1.2)))
   for (let y = 1; y < h; y++) for (let x = 1; x < w - 1; x++) {
     const edge = Math.min(x, y, w - 1 - x, h - 1 - y)
     if (!free(x, y)) continue

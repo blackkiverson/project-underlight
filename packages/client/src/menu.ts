@@ -93,7 +93,7 @@ function pageHTML(ui: UI): string {
   if (page === 'shop') return '<h2>Shop</h2><p class="blank">Nothing is for sale here yet. For weapons and armour, visit Orr in the city with the gold you bring home.</p>'
   return `<h2>Settings</h2>${settingsHTML(ui)}`
 }
-const where = (s: Saved) => s.run && !s.run.town && s.run.depth ? `Floor ${s.run.depth}, where you left off` : 'In Lanternreach'
+const where = (s: Saved) => s.run?.wild && !s.run.town ? `Out in the Reach, where you left off` : s.run && !s.run.town && s.run.depth ? `Floor ${s.run.depth}, where you left off` : 'In Lanternreach'
 const ago = (t: number) => { const m = (Date.now() - t) / 6e4; return m < 2 ? 'just now' : m < 60 ? `${Math.floor(m)} minutes ago` : m < 1440 ? plural(Math.floor(m / 60), 'hour') + ' ago' : plural(Math.floor(m / 1440), 'day') + ' ago' }
 const line = (s: Saved) => `Level ${s.p.level} ${CLASSES[s.p.cls].name}, ${s.p.deepest ? `deepest floor ${s.p.deepest}` : 'not gone down yet'}`
 function charsHTML(): string {
@@ -151,7 +151,7 @@ function show(ui: UI): void {
 // ---- Esc
 export function pause(ui: UI, leave: () => void): void {
   const me = ui.me, p = me.p, w = ui.world, b = p.bounty, deep = w.depth > 0
-  ui.box.innerHTML = `<h2>${ui.solo ? 'Paused' : 'Menu'}</h2><p class="where2">${deep ? `Floor ${w.depth}, ${w.left ?? w.enemies.length} left` : 'Lanternreach'}${ui.solo ? '' : '. The world does not wait: others are playing'}</p>
+  ui.box.innerHTML = `<h2>${ui.solo ? 'Paused' : 'Menu'}</h2><p class="where2">${w.wild ? 'The Unlit Reach' : deep ? `Floor ${w.depth}, ${w.left ?? w.enemies.length} left` : 'Lanternreach'}${ui.solo ? '' : '. The world does not wait: others are playing'}</p>
     <div class="pm"><nav><button class="main" data-p="none">Resume</button><button data-p="gear">Gear</button><button data-p="web">The Web${p.points > 0 ? ` <em>${p.points}</em>` : ''}</button><button data-p="settings">Settings</button><button data-p="help">How to play</button><button data-leave>${ui.solo ? 'Save and leave' : 'Leave the room'}</button></nav>
     <div class="sum"><h3>${esc(p.name)}</h3><p>Level ${p.level} ${CLASSES[p.cls].name}</p><div class="xpb"><i style="width:${p.xp / xpFor(p.level) * 100}%"></i></div><dl><div><dt>Life</dt><dd>${Math.ceil(me.hp)} of ${me.s.maxHp}</dd></div><div><dt>Gold</dt><dd>${p.gold}</dd></div>${deep ? `<div><dt>Carrying</dt><dd>${me.purse} gold, ${plural(me.pack.length, 'item')}</dd></div>` : ''}<div><dt>Deepest floor</dt><dd>${p.deepest || 'None yet'}</dd></div><div><dt>Guild</dt><dd>${p.guild ? GUILDS[p.guild].name : 'None'}</dd></div>${b ? `<div><dt>Bounty</dt><dd>${ENEMIES[b.enemy].name} ${b.done}/${b.need}</dd></div>` : ''}</dl><p class="note">${deep ? 'Leaving keeps this floor exactly as it is.' : 'Your progress is saved.'}</p></div></div>`
   ui.on('[data-p]', e => ui.open(e.dataset.p as 'none')); ui.on('[data-leave]', leave)
