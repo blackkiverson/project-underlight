@@ -115,6 +115,7 @@ export class Renderer {
       if (prefs.numbers) this.texts.push({ x: e.x, y: e.y - .6, s: String(e.n) + (e.crit ? '!' : ''), col: !e.mine ? '#ff6b6b' : e.mark === 'weak' ? '#ffd45e' : e.mark === 'resist' ? '#9a97ad' : '#ffffff', t: 0, big: e.crit || e.mark === 'weak' })
       if (!e.mine) this.shake = Math.min(5, 2 + e.n / 20); else if (e.crit) this.shake = Math.max(this.shake, 1.5)
       this.burst(e.x, e.y + .5, 4, e.mine ? '#fff2c9' : '#ff6b6b')
+    } else if (e.t === 'touch') { this.burst(e.x, e.y, 6, EL_COLOUR[e.element])
     } else if (e.t === 'boom') { this.fx.push({ kind: 'nova', style: e.style, x: e.x, y: e.y, ax: 0, ay: 0, r: e.r, arc: 0, col: EL_COLOUR[e.element], t: 0, life: e.style === 'spike' ? .6 : .35 } as Fx); this.burst(e.x, e.y, 8, EL_COLOUR[e.element], .5)
     } else if (e.t === 'rift' || e.t === 'boil' || e.t === 'slam') { this.fx.push({ kind: e.t, x: e.x, y: e.y, ax: 0, ay: 0, r: e.t === 'boil' ? .6 : e.r, arc: 0, col: e.t === 'rift' ? EL_COLOUR[e.element] : e.t === 'boil' ? '#9be06a' : '#ffe2b0', t: 0, life: e.t === 'boil' ? .75 : .55 } as Fx); this.shake = Math.max(this.shake, e.t === 'slam' ? 4 : 1.8)
     } else if (e.t === 'impact') { this.shake = Math.max(this.shake, e.big ? 9 : 3)

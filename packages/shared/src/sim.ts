@@ -28,7 +28,7 @@ export interface Player {
   /** In the air, on the way to a landing. */ air: { t: number; total: number; sx: number; sy: number; x: number; y: number; skill: Skill } | null
   /** Leaping between enemies: strikes left, time to the next. */ blitz: { left: number; next: number; skill: Skill; hits: Record<number, number> } | null
 }
-export interface Enemy { /** Life before a crowd raised it. */ base?: number;
+export interface Enemy { /** The level this place gave it, before the people here raised it. */ base: number;
   id: number; kind: EnemyId; level: number; overdue: boolean; x: number; y: number; hp: number; maxHp: number; dmg: number; r: number; speed: number
   state: 'idle' | 'chase' | 'windup' | 'charge' | 'hold' | 'recover'; t: number; /** Held attacks: time to the next pulse, and how far each beam reaches. */ pulse: number; reach: number[]; /** Set if this is the one that took your things. */ title: string; /** Full length of the current windup. */ wind: number; /** Split off or summoned: smaller, no loot. */ minion: boolean; /** Gold it has taken. */ loot: number; /** Comes for you from anywhere on the floor. */ hunting: boolean; cd: number; atk: number; dx: number; dy: number
   stun: number; slow: number; hexes: Hex[]; flash: number; moving: boolean; hit: Set<string>; warned: boolean
@@ -46,7 +46,7 @@ export interface Shot { /** Turns after the nearest player, this many radians a 
 export interface Drop { id: number; x: number; y: number; gold: number; item: Item | null; t: number }
 /** `by`: the player whose own action caused it, if one did. */
 export type GameEvent = { by?: string } & (
-  | { t: 'dmg'; x: number; y: number; n: number; crit: boolean; mark: 'weak' | 'resist' | ''; mine: boolean }
+  | { t: 'dmg'; x: number; y: number; n: number; crit: boolean; mark: 'weak' | 'resist' | ''; mine: boolean; /** Your screen already showed this landing. */ told?: boolean } | { t: 'touch'; x: number; y: number; element: Element }
   | { t: 'fx'; kind: 'cone' | 'nova' | 'dash' | 'burst' | 'blood' | 'seed' | 'tide' | SkyStyle; style?: string; x: number; y: number; ax: number; ay: number; r: number; arc: number; element: Element }
   | { t: 'say'; who: string; text: string; tone: 'plain' | 'good' | 'bad' }
   | { t: 'heal'; x: number; y: number; n: number } | { t: 'parry'; x: number; y: number }
@@ -59,7 +59,7 @@ export type GameEvent = { by?: string } & (
   | { t: 'home'; who: string; items: number; gold: number; mats: number; /** Left on foot, so no gate stays open. */ walked?: boolean } | { t: 'descend' } | { t: 'debtor'; id: DebtorId } | { t: 'beam'; x: number; y: number } | { t: 'returned'; name: string } | { t: 'pickup'; item: Item | null } | { t: 'swing' })
 
 export interface World { seed: number; depth: number; map: GameMap; rng: Rng; time: number; players: Record<string, Player>; enemies: Enemy[]; shots: Shot[]; zones: Zone[]; bursts: Burst[]; waves: Wave[]; hazards: Hazard[]; drops: Drop[]; events: GameEvent[]; nextId: number; /** Online: creatures left on the whole floor, not only those near you. */ left?: number
-  /** How many creatures the floor began with. They hold ids 1 to this. */ born: number; /** Who is being held here. */ debtor: DebtorId | null; /** Open country. `depth` is then how hard its far edge is. */ wild?: boolean; lodes: Lode[]; /** Several people live in this one, on a server: it grows back, and nobody can take it home with them. */ shared?: boolean; camps?: Camp[] }
+  /** How many creatures the floor began with. They hold ids 1 to this. */ born: number; /** Who is being held here. */ debtor: DebtorId | null; /** Open country. `depth` is then how hard its far edge is. */ wild?: boolean; lodes: Lode[]; /** Several people live in this one, on a server: it grows back, and nobody can take it home with them. */ shared?: boolean; /** How much stronger the world is for the people in it. */ crowd?: { levels: number; hp: number; dmg: number }; camps?: Camp[]; /** Where a creature stood on this player's screen when they acted. Only a server knows. */ past?: (who: string, e: Enemy) => readonly [number, number] | null }
 /** Creatures that belong together, and how long they have all been gone. */
 export interface Camp { x: number; y: number; ids: number[]; gone: number; rest: number; settle: () => number[] }
 
@@ -79,7 +79,7 @@ export function makeWorld(depth: number, seed: number, players: Player[], wild =
   const map = depth === 0 ? makeCity(players[0]?.p.folk) : wild ? makeWild(rng) : makeDungeon(rng, depth)
   const w: World = { seed, depth, map, rng, time: 0, players: {}, enemies: [], shots: [], zones: [], bursts: [], waves: [], hazards: [], drops: [], events: [], nextId: 1, born: 0, debtor: null, lodes: (map.lodes ?? []).map(o => ({ ...o })), ...(wild ? { wild } : {}) }
   players.forEach((pl, i) => arrive(w, pl, i))
-  if (wild) { settleWild(w); return w }
+  if (wild) { settleWild(w); if (players.length) temper(w, players, true); return w }
   if (depth > 0) {
     const overdraft = players.some(pl => pl.s.keys.has('overdraft'))
     const chance = overdueChance(depth) * (overdraft ? 3 : 1)
@@ -95,6 +95,7 @@ export function makeWorld(depth: number, seed: number, players: Player[], wild =
     w.born = w.nextId - 1
     const g = players[0]?.p.grudge
     if (g?.depth === depth) { const e = spawn(w, g.kind, map.exit[0] + 1.6, map.exit[1] + 1, level, true); e.title = g.name; if (solidAt(map, e.x, e.y)) { e.x = map.exit[0]; e.y = map.exit[1] } }
+    if (players.length) temper(w, players, true)
   }
   return w
 }
@@ -105,6 +106,15 @@ function settleWild(w: World): void {
   for (const pack of w.map.packs) camp(pack.x, pack.y, 180, () => { const lead = pick(w.rng, rest), second = pick(w.rng, rest), crowd = pick(w.rng, swarm), leaders = 1 + (outAt(pack.x) > .4 ? 1 : 0) + (outAt(pack.x) > .75 ? 1 : 0); return pack.spots.map(([x, y], i) => spawn(w, i < leaders ? (i % 2 ? second : lead) : crowd, x, y, levelAt(pack.x) + int(w.rng, 0, 1), false).id) })
   camp(w.map.cell[0], w.map.cell[1], 600, () => [spawn(w, WILD_BOSS, w.map.cell[0], w.map.cell[1], Math.max(8, w.depth * 2), false).id]); w.born = w.nextId - 1
 }
+/** Put creatures near a point back where this player saw them, so a fair hit counts however far away they live.
+ * Returns the way back: anything that pushed a creature meanwhile is kept. */
+function asSeen(w: World, who: string, x: number, y: number, range: number): () => void {
+  if (!w.past) return nothing
+  const moved: [Enemy, number, number, number, number][] = []
+  for (const e of w.enemies) { if (Math.hypot(e.x - x, e.y - y) > range) continue; const p = w.past(who, e); if (p) { moved.push([e, e.x, e.y, p[0], p[1]]); e.x = p[0]; e.y = p[1] } }
+  return () => { for (const [e, nx, ny, px, py] of moved) { const dx = e.x - px, dy = e.y - py; e.x = nx; e.y = ny; if (dx || dy) move(w.map, e, dx, dy, Math.min(.45, e.r * .8)) } }
+}
+const nothing = () => {}
 /** Out of everyone's sight, so nothing appears or changes in front of them. */
 const unseen = (w: World, x: number, y: number) => Object.values(w.players).every(p => Math.hypot(p.x - x, p.y - y) > 27)
 /** One second passing on a shared Reach: what was killed or dug out comes back, once nobody is there to see it. */
@@ -119,10 +129,23 @@ export function regrow(w: World, idle: Map<number, number>): void {
     const t = (idle.get(o.id) ?? 0) + 1; idle.set(o.id, t); if (t >= 240 && unseen(w, o.x, o.y)) { o.left = w.map.lodes!.find(q => q.id === o.id)!.left; idle.delete(o.id) }
   }
 }
-/** More people, tougher creatures: each one after the first adds 60% to their life. Only those nobody has met yet. */
-export function toughen(w: World, people: number): void {
-  const k = 1 + .6 * (Math.max(1, people) - 1)
-  for (const e of w.enemies) { if (e.hp < e.maxHp || e.warned || !unseen(w, e.x, e.y)) continue; const base = e.base ??= e.maxHp; e.hp = e.maxHp = Math.round(base * k) }
+/** How much stronger the world is for these people. A floor expects a certain level: past it, creatures follow
+ * most of the way up. Each extra person adds to their life and to how hard they hit. */
+export function challenge(depth: number, players: Player[]): { levels: number; hp: number; dmg: number } {
+  const n = Math.max(1, players.length), lv = players.map(p => p.p.level), low = Math.min(...lv)
+  // a strong friend must not make the place deadly for someone new
+  const party = lv.length ? Math.min(low + 6, lv.reduce((a, b) => a + b) / n) : 1, over = party - (1 + (depth - 1) * SCALE.expect) - 1
+  return { levels: Math.max(0, Math.round(over * SCALE.follow)), hp: 1 + SCALE.crowdHp * (n - 1), dmg: 1 + SCALE.crowdDmg * (n - 1) }
+}
+/** Match creatures to whoever is here now. Ones already met, or in sight, stay as they are unless `all`. */
+export function temper(w: World, players: Player[], all = false): void {
+  const c = challenge(w.wild ? 1 : w.depth, players); w.crowd = c
+  for (const e of w.enemies) {
+    if (e.minion || (!all && (e.hp < e.maxHp || e.warned || !unseen(w, e.x, e.y)))) continue
+    // out in the Reach the far edge already matches how deep you have been, so only the near side needs lifting
+    const deep = w.wild ? Math.max(0, c.levels - (e.base - 1)) : c.levels, q = might(e.kind, e.base + deep, e.overdue)
+    e.level = q.level; e.hp = e.maxHp = Math.round(q.hp * c.hp); e.dmg = q.dmg * c.dmg
+  }
 }
 /** Put a player at the start of a floor, ready to move. */
 export function arrive(w: World, pl: Player, i = 0): void {
@@ -131,12 +154,16 @@ export function arrive(w: World, pl: Player, i = 0): void {
 }
 export const overdueChance = (depth: number) => Math.min(OVERDUE.maxChance, OVERDUE.baseChance + OVERDUE.perDepth * (depth - 1))
 
-export function spawn(w: World, kind: EnemyId, x: number, y: number, level: number, overdue: boolean): Enemy {
-  const d = ENEMIES[kind]
-  const floor = level - 1
+/** Life and damage for a creature of this level. */
+function might(kind: EnemyId, level: number, overdue: boolean): { level: number; hp: number; dmg: number } {
+  const d = ENEMIES[kind], floor = level - 1
   if (overdue) level += OVERDUE.levels + Math.round(level * OVERDUE.levelShare)
-  const up = level - 1, hp = Math.round(d.hp * (1 + SCALE.hp * up) * (1 + SCALE.hpCurve * up) * (overdue ? OVERDUE.hpMult * (1 + OVERDUE.hpGrow * floor) : 1))
-  const e: Enemy = { id: w.nextId++, kind, level, overdue, x, y, hp, maxHp: hp, dmg: d.dmg * (1 + SCALE.dmg * up) * (1 + SCALE.dmgCurve * up) * (overdue ? OVERDUE.dmgMult * (1 + OVERDUE.dmgGrow * floor) : 1), r: d.r * (overdue ? 1.5 : 1), speed: d.speed * (overdue ? OVERDUE.speedMult : 1),
+  const up = level - 1
+  return { level, hp: Math.round(d.hp * (1 + SCALE.hp * up) * (1 + SCALE.hpCurve * up) * (overdue ? OVERDUE.hpMult * (1 + OVERDUE.hpGrow * floor) : 1)), dmg: d.dmg * (1 + SCALE.dmg * up) * (1 + SCALE.dmgCurve * up) * (overdue ? OVERDUE.dmgMult * (1 + OVERDUE.dmgGrow * floor) : 1) }
+}
+export function spawn(w: World, kind: EnemyId, x: number, y: number, level: number, overdue: boolean): Enemy {
+  const d = ENEMIES[kind], base = level, q = might(kind, level, overdue), hp = Math.round(q.hp * (w.crowd?.hp ?? 1)); level = q.level
+  const e: Enemy = { base, id: w.nextId++, kind, level, overdue, x, y, hp, maxHp: hp, dmg: q.dmg * (w.crowd?.dmg ?? 1), r: d.r * (overdue ? 1.5 : 1), speed: d.speed * (overdue ? OVERDUE.speedMult : 1),
     state: 'idle', t: 0, wind: 1, pulse: 0, reach: [], title: '', minion: false, loot: 0, hunting: false, cd: between(w.rng, .3, 1), atk: 0, dx: 0, dy: 1, stun: 0, slow: 0, hexes: [], flash: 0, moving: false, hit: new Set(), warned: false }
   w.enemies.push(e)
   return e
@@ -525,7 +552,7 @@ export function step(w: World, inputs: Record<string, Input>, dt: number): void 
   const players = Object.values(w.players)
   for (const pl of players) {
     if (pl.dead) continue
-    const mark = w.events.length, own = !pl.blitz, inp = inputs[pl.id] ?? noInput(), s = pl.s, tick = (v: number) => Math.max(0, v - dt)
+    const undo = asSeen(w, pl.id, pl.x, pl.y, 16), mark = w.events.length, own = !pl.blitz, inp = inputs[pl.id] ?? noInput(), s = pl.s, tick = (v: number) => Math.max(0, v - dt)
     pl.cds = pl.cds.map(tick); pl.swing = tick(pl.swing); pl.iframes = tick(pl.iframes); pl.hurt = tick(pl.hurt); pl.dodgeCd = tick(pl.dodgeCd); pl.snared = tick(pl.snared); pl.guardDown = tick(pl.guardDown); pl.stamWait = tick(pl.stamWait)
     if (pl.comboT > 0 && (pl.comboT = tick(pl.comboT)) === 0) pl.combo = 0
     const full = stamMax(pl.p), up = inp.block && full > 0 && w.depth > 0 && pl.guardDown <= 0 && pl.swing <= 0 && pl.dash <= 0 && !pl.air && !pl.blitz && !pl.channel
@@ -593,6 +620,7 @@ export function step(w: World, inputs: Record<string, Input>, dt: number): void 
       const tile = Math.floor(pl.y) * w.map.w + Math.floor(pl.x)
       if (tile !== pl.tile) { pl.tile = tile; pl.field = flow(w.map, Math.floor(pl.x), Math.floor(pl.y), w.enemies.some(e => e.hunting) ? 400 : 26) }
     }
+    undo()
     if (own) for (let i = mark; i < w.events.length; i++) w.events[i]!.by = pl.id
   }
   const alive = players.filter(p => !p.dead)
@@ -604,14 +632,16 @@ export function step(w: World, inputs: Record<string, Input>, dt: number): void 
       for (const e of w.enemies) { const dx = o.x - e.x, dy = o.y - e.y, q = Math.hypot(dx, dy); if (q < b.r + 1.5 && q > 1.1 && !ENEMIES[e.kind].boss && sight(w.map, o.x, o.y, e.x, e.y)) move(w.map, e, dx / q * 5 * dt * (e.overdue ? .4 : 1), dy / q * 5 * dt * (e.overdue ? .4 : 1), Math.min(.45, e.r * .8)) }
     }
     if (b.t > 0) continue
+    const undo = asSeen(w, b.owner, b.x, b.y, b.r + 4)
     if (b.style !== 'blood' && b.style !== 'seed' && b.style !== 'tide') {
-      w.events.push({ t: 'fx', kind: b.style, x: b.x, y: b.y, ax: 0, ay: 0, r: b.r, arc: 0, element: b.element }); slam(w, o, b.x, b.y, b.r, b.power, b.element, b.stun, b.push)
+      w.events.push({ t: 'fx', kind: b.style, x: b.x, y: b.y, ax: 0, ay: 0, r: b.r, arc: 0, element: b.element }); slam(w, o, b.x, b.y, b.r, b.power, b.element, b.stun, b.push); undo()
       if (b.style !== 'coin') w.events.push({ t: 'impact', big: true })
       if (b.after) w.zones.push({ x: b.x, y: b.y, r: b.r * (b.after.style === 'crater' ? .8 : 1), life: b.after.life, max: b.after.life, next: .5, rate: .5, owner: b.owner, element: b.element, power: b.after.power, heal: b.after.heal, slow: false, follow: false, style: b.after.style })
       continue
     }
     w.events.push({ t: 'fx', kind: b.style, x: b.x, y: b.y, ax: 0, ay: 0, r: b.r, arc: 0, element: b.element })
     for (const e of [...w.enemies]) if (e.hp > 0 && Math.hypot(e.x - b.x, e.y - b.y) <= b.r + e.r && sight(w.map, b.x, b.y, e.x, e.y)) { hitEnemy(w, o, e, b.power, b.element); if (b.hex) addHex(e, b.hex, b.element, b.owner) }
+    undo()
     if (b.style === 'seed') w.zones.push({ x: b.x, y: b.y, r: b.r, life: 2, max: 2, next: .5, rate: .5, owner: b.owner, element: b.element, power: .12, heal: 0, slow: false, follow: false, style: 'thorns', hex: b.hex })
   }
   w.bursts = w.bursts.filter(b => b.t > 0)
@@ -620,7 +650,9 @@ export function step(w: World, inputs: Record<string, Input>, dt: number): void 
     for (v.next -= dt; v.next <= 0 && v.left > 0; v.next += .035) {
       if (solidAt(w.map, v.x, v.y) === 1) { v.left = 0; break }
       w.events.push({ t: 'rift', x: v.x, y: v.y, r: v.r, element: v.element, first: !v.hits.has(-1) }); v.hits.add(-1)
+      const undo = asSeen(w, v.owner, v.x, v.y, v.r + 4)
       for (const e of [...w.enemies]) if (e.hp > 0 && !v.hits.has(e.id) && Math.hypot(e.x - v.x, e.y - v.y) < v.r + e.r) { v.hits.add(e.id); hitEnemy(w, o, e, v.power, v.element, v.stun); shove(w, e, v.dx, v.dy, v.push) }
+      undo()
       v.x += v.dx * .45; v.y += v.dy * .45; v.left -= .45
     }
   }
@@ -658,7 +690,7 @@ export function step(w: World, inputs: Record<string, Input>, dt: number): void 
       if (sh.back && o) { const dx = o.x - sh.x, dy = o.y - sh.y, q = Math.hypot(dx, dy) || 1; sh.vx = dx / q * 14; sh.vy = dy / q * 14; if (q < .5) sh.life = 0 }
     } else if (solidAt(w.map, sh.x, sh.y) === 1) sh.life = 0
     if (sh.mine) {
-      const o = w.players[sh.owner]
+      const o = w.players[sh.owner], undo = asSeen(w, sh.owner, sh.x, sh.y, 8)
       if (o) for (const e of [...w.enemies]) if (sh.life > 0 && e.hp > 0 && !sh.hits.has(e.id) && Math.hypot(e.x - sh.x, e.y - .3 - sh.y) < e.r + sh.r + .15) { sh.hits.add(e.id); hitEnemy(w, o, e, sh.power, sh.element); if (sh.hex) addHex(e, sh.hex, sh.element, sh.owner)
         if (sh.returns) continue
         const next = sh.bounce ? w.enemies.filter(n => n.hp > 0 && !sh.hits.has(n.id) && Math.hypot(n.x - sh.x, n.y - sh.y) < 4.5 && sight(w.map, e.x, e.y, n.x, n.y)).sort((a, b) => Math.hypot(a.x - sh.x, a.y - sh.y) - Math.hypot(b.x - sh.x, b.y - sh.y))[0] : undefined
@@ -669,6 +701,7 @@ export function step(w: World, inputs: Record<string, Input>, dt: number): void 
           w.events.push({ t: 'ting', x: sh.x, y: sh.y })
         } else sh.life = 0
       }
+      undo()
     } else for (const pl of alive) if (sh.life > 0 && !pl.dead && Math.hypot(pl.x - sh.x, pl.y - .3 - sh.y) < .32 + sh.r) {
       if (pl.iframes > 0) continue
       hurt(w, pl, sh.dmg, sh.level, null, sh.owner, sh.overdue, [sh.x - sh.vx, sh.y - sh.vy]); sh.life = 0

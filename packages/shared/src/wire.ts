@@ -57,7 +57,7 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000
 
 // ---- messages
 export type Things = Partial<Record<ThingKind, unknown[][]>>
-export type Up = { k: 'join'; code: string; depth: number; /** Open the Reach, not a floor. */ wild?: boolean; p: unknown; token?: string } | { k: 'i'; f: number; n: number; i: Packed[] } | { k: 'act'; a: unknown } | { k: 'rise' } | { k: 'ping'; c: number } | { k: 'bye' }
+export type Up = { k: 'join'; code: string; depth: number; /** Open the Reach, not a floor. */ wild?: boolean; p: unknown; token?: string } | { k: 'i'; f: number; n: number; i: Packed[]; /** The moment of the server's clock that was on the screen, in ticks. */ v?: number } | { k: 'act'; a: unknown } | { k: 'rise' } | { k: 'ping'; c: number } | { k: 'bye' }
 export interface Snapshot { k: 's'; /** Server tick. */ n: number; /** Your last input it includes. */ a: number; left: number; debtor: World['debtor']; /** Digging sites that changed: which, and how much is left. */ lodes?: [number, number][]; me?: Person; they?: Record<string, Person>; now?: Things; gone?: Partial<Record<ThingKind, number[]>>; ev?: GameEvent[] }
 export type Down = Snapshot | { k: 'w'; you: string; token: string; code: string } | { k: 'f'; f: number; depth: number; seed: number; sum: number; wild: boolean } | { k: 'p'; id: string; p: Partial<Profile>; /** Yours: sent with the most life you can have. */ mine: boolean; maxHp: number } | { k: 'l'; id: string } | { k: 'pong'; c: number } | { k: 'e'; why: string }
 

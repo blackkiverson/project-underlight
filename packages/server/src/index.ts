@@ -44,7 +44,7 @@ wss.on('connection', (ws: WebSocket, q: IncomingMessage) => {
       room = made; rooms.set(made.code, made); return
     }
     if (!room || !seat) return
-    if (m.k === 'i') room.input(seat, m.f, m.n, m.i); else if (m.k === 'act') room.act(seat, m.a); else if (m.k === 'rise') room.rise(seat); else if (m.k === 'bye') { room.leave(seat); seat = null }
+    if (m.k === 'i') room.input(seat, m.f, m.n, m.i, m.v); else if (m.k === 'act') room.act(seat, m.a); else if (m.k === 'rise') room.rise(seat); else if (m.k === 'bye') { room.leave(seat); seat = null }
   })
   ws.on('close', () => { clearInterval(refill); clearTimeout(idle); const left = (from.get(ip) ?? 1) - 1; if (left) from.set(ip, left); else from.delete(ip); if (room && seat && seat.send === send) room.drop(seat) })
 })

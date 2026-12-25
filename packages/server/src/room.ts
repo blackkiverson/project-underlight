@@ -1,28 +1,29 @@
 // One shared floor and the people on it. Knows nothing about sockets, so tests can drive it directly.
-import { arrive, cleanAct, cleanProfile, concerns, floorSum, makePlayer, makeWorld, noInput, openInput, perform, publicly, regrow, retrain, revive, SNAP, step, toughen, Teller, tidyEvent } from '@underlight/shared'
+import { arrive, cleanAct, cleanProfile, concerns, floorSum, makePlayer, makeWorld, noInput, openInput, perform, publicly, regrow, retrain, revive, SNAP, step, temper, Teller, tidyEvent } from '@underlight/shared'
 import type { Down, GameEvent, Input, Player, Snapshot, World } from '@underlight/shared'
 
-export const SEATS = 4, WILD_SEATS = 8, AWAY = 20 * 60, BUFFER = 3, BACKLOG = 8
-interface Queued { n: number; i: Input }
+export const SEATS = 4, WILD_SEATS = 8, AWAY = 20 * 60, BUFFER = 3, BACKLOG = 8, /** How far back an attack may be judged, in ticks. */ REWIND = 27
+interface Queued { n: number; i: Input; /** What the player was looking at. */ v: number }
 /** Two inputs made into one, keeping every button press. */
-const fold = (a: Queued, b: Queued): Queued => ({ n: b.n, i: { ...b.i, use: b.i.use.map((u, k) => u || a.i.use[k]!) as Input['use'], dodge: b.i.dodge || a.i.dodge, interact: b.i.interact || a.i.interact, take: b.i.take || a.i.take } })
+const fold = (a: Queued, b: Queued): Queued => ({ n: b.n, v: b.v, i: { ...b.i, use: b.i.use.map((u, k) => u || a.i.use[k]!) as Input['use'], dodge: b.i.dodge || a.i.dodge, interact: b.i.interact || a.i.interact, take: b.i.take || a.i.take } })
 export interface Seat {
   id: string; token: string; pl: Player; tell: Teller; send: ((m: Down) => void) | null
   /** Inputs waiting their turn, the last one used, and how long it has been repeated for. */ queue: Queued[]; last: Input; idle: number; /** Moments the server filled in by repeating your last input. */ owed: number; /** Shortest the queue has been lately, and for how long that was watched. */ low: number; watch: number; ready: boolean; ack: number
-  /** Ticks since the connection dropped. */ away: number
+  /** Ticks since the connection dropped. */ away: number; /** How old the picture on their screen is, in ticks. */ behind: number
 }
 const say = (who: string, text: string, tone: 'plain' | 'good' | 'bad' = 'plain'): GameEvent => ({ t: 'say', who, text, tone })
 
 export class Room {
   code: string; world: World; seats = new Map<string, Seat>(); tick = 0; floor = 0; private next = 1; private events: GameEvent[] = []; private rand: () => number; private idle = new Map<number, number>(); /** Most people it holds. */ most: number
-  constructor(code: string, depth: number, rand: () => number = Math.random, wild = false) { this.code = code; this.rand = rand; this.most = wild ? WILD_SEATS : SEATS; this.world = makeWorld(Math.max(wild ? 4 : 1, Math.min(99, Math.floor(depth) || 1)), this.seed(), [], wild); this.world.shared = true }
+  constructor(code: string, depth: number, rand: () => number = Math.random, wild = false) { this.code = code; this.rand = rand; this.most = wild ? WILD_SEATS : SEATS; this.world = makeWorld(Math.max(wild ? 4 : 1, Math.min(99, Math.floor(depth) || 1)), this.seed(), [], wild); this.own() }
+  /** Mark the world as this room's, judged by what each player saw. */ private own() { this.world.shared = true; this.world.past = (who, e) => this.past(who, e) }
   private seed() { return (this.rand() * 2 ** 31) | 0 }
 
   /** Take a seat with a copy of a character. Null if the room is full or the character makes no sense. */
   join(raw: unknown, token: string, send: Seat['send']): Seat | null {
     const p = cleanProfile(raw); if (!p || this.seats.size >= this.most) return null
-    retrain(p); const pl = makePlayer(`p${this.next++}`, p), seat: Seat = { id: pl.id, token, pl, tell: new Teller(), send, queue: [], last: noInput(), idle: 0, owed: 0, low: 99, watch: 0, ready: false, ack: 0, away: 0 }
-    this.seats.set(seat.id, seat); arrive(this.world, pl, this.seats.size - 1); if (this.world.wild) toughen(this.world, this.seats.size); this.greet(seat); this.all(`${p.name} is here.`, seat.id); return seat
+    retrain(p); const pl = makePlayer(`p${this.next++}`, p), seat: Seat = { id: pl.id, token, pl, tell: new Teller(), send, queue: [], last: noInput(), idle: 0, owed: 0, low: 99, watch: 0, ready: false, ack: 0, away: 0, behind: 0 }
+    this.seats.set(seat.id, seat); arrive(this.world, pl, this.seats.size - 1); temper(this.world, this.folk(), this.seats.size === 1); this.greet(seat); this.all(`${p.name} is here. The dark has noticed.`, seat.id); return seat
   }
   /** Pick up where a dropped connection left off. */
   resume(token: string, send: Seat['send']): Seat | null {
@@ -33,11 +34,23 @@ export class Room {
   private show(s: Seat) { s.tell.reset(); s.queue = []; s.ready = false; s.last = noInput(); s.send?.({ k: 'f', f: this.floor, depth: this.world.depth, seed: this.world.seed, sum: floorSum(this.world), wild: !!this.world.wild }) }
   drop(s: Seat) { s.send = null; s.queue = []; s.last = noInput() }
   leave(s: Seat) { if (!this.seats.delete(s.id)) return; delete this.world.players[s.id]; for (const o of this.seats.values()) o.send?.({ k: 'l', id: s.id }); this.all(`${s.pl.p.name} has left.`) }
+  private folk() { return [...this.seats.values()].map(s => s.pl) }
   private all(text: string, but = '') { for (const s of this.seats.values()) if (s.id !== but) this.events.push(say(s.id, text)) }
 
-  input(s: Seat, floor: unknown, n: unknown, list: unknown) {
+  /** Where creatures have been lately, newest last. */ private trail: { n: number; at: Map<number, readonly [number, number]> }[] = []
+  private remember() {
+    this.trail.push({ n: this.tick, at: new Map(this.world.enemies.map(e => [e.id, [e.x, e.y] as const])) }); if (this.trail.length > REWIND / SNAP + 2) this.trail.shift()
+  }
+  private past(who: string, e: { id: number }): readonly [number, number] | null {
+    const s = this.seats.get(who); if (!s || s.behind < 2) return null
+    const t = this.tick - s.behind; let a, b; for (const q of this.trail) if (q.n <= t) a = q; else { b = q; break }
+    const p = a?.at.get(e.id), q = b?.at.get(e.id); if (!p || !q) return p ?? q ?? null
+    const u = (t - a!.n) / (b!.n - a!.n); return [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u]
+  }
+
+  input(s: Seat, floor: unknown, n: unknown, list: unknown, view?: unknown) {
     if (floor !== this.floor || !Array.isArray(list) || typeof n !== 'number' || !Number.isSafeInteger(n)) return
-    list.slice(0, 12).forEach((v, k) => { const at = n + k; if (at > (s.queue.at(-1)?.n ?? s.ack) && s.queue.length < 60) s.queue.push({ n: at, i: openInput(v) }) })
+    list.slice(0, 12).forEach((v, k) => { const at = n + k; if (at > (s.queue.at(-1)?.n ?? s.ack) && s.queue.length < 60) s.queue.push({ n: at, i: openInput(v), v: typeof view === 'number' && Number.isFinite(view) ? view - (list.length - 1 - k) : this.tick }) })
   }
   act(s: Seat, raw: unknown) { const a = cleanAct(raw); if (a && !s.pl.dead) perform(this.world, s.pl, a); s.tell.forget(`p.${s.id}`); s.tell.forget(`w.${s.id}.pack`) }
   rise(s: Seat) { if (!s.pl.dead) return; revive(s.pl); arrive(this.world, s.pl, [...this.seats.keys()].indexOf(s.id)) }
@@ -53,19 +66,20 @@ export class Room {
     while (s.queue.length > BACKLOG) q = fold(q, s.queue.shift()!)
     s.low = Math.min(s.low, s.queue.length)
     if (++s.watch >= 45) { for (let k = s.low - BUFFER; k > 0; k--) q = fold(q, s.queue.shift()!); s.low = 99; s.watch = s.owed = 0 }
-    s.idle = 0; s.ack = q.n; return s.last = q.i
+    s.idle = 0; s.behind = Math.max(0, Math.min(REWIND, this.tick - q.v)); s.ack = q.n; return s.last = q.i
   }
   /** One sixtieth of a second. */
   step(): void {
     this.tick++; const inputs: Record<string, Input> = {}
     for (const s of [...this.seats.values()]) { if (!s.send && ++s.away > AWAY) { this.leave(s); continue } inputs[s.id] = this.pull(s) }
     step(this.world, inputs, 1 / 60)
-    if (this.world.wild && this.tick % 60 === 0) { regrow(this.world, this.idle); toughen(this.world, this.seats.size) }
+    if (this.tick % 60 === 0) { if (this.world.wild) regrow(this.world, this.idle); temper(this.world, this.folk()) }
     let down: GameEvent | undefined
     for (const e of this.world.events) {
       if (e.t === 'descend') down = e
       else { this.events.push(e); if (e.t === 'dead') this.all(`${this.world.players[e.who]!.p.name} fell to ${e.by}.`, e.who) }
     }
+    if (this.tick % SNAP === 0) this.remember()
     this.world.events = []; if (down) this.descend(down.by!)
     if (this.tick % SNAP === 0) this.tellAll()
   }
@@ -74,7 +88,7 @@ export class Room {
     const [x, y] = this.world.map.exit, up = [...this.seats.values()].filter(s => !s.pl.dead && s.send), late = up.filter(s => Math.hypot(s.pl.x - x, s.pl.y - y) > 5)
     if (late.length) { this.events.push(say(by, `Waiting for ${late.map(s => s.pl.p.name).join(' and ')} at the stairs.`)); for (const s of late) this.events.push(say(s.id, `${this.world.players[by]!.p.name} is waiting for you at the stairs.`)); return }
     const all = [...this.seats.values()]; for (const s of all) { if (s.pl.dead) revive(s.pl); s.pl.p.deepest = Math.max(s.pl.p.deepest, this.world.depth + 1); s.pl.p.floor = this.world.depth + 1 }
-    this.floor++; this.events = []; this.world = makeWorld(this.world.depth + 1, this.seed(), all.map(s => s.pl)); this.world.shared = true; for (const s of all) this.show(s)
+    this.floor++; this.events = []; this.trail = []; this.world = makeWorld(this.world.depth + 1, this.seed(), all.map(s => s.pl)); this.own(); for (const s of all) this.show(s)
   }
   private tellAll() {
     const evs = this.events; this.events = []

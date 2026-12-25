@@ -52,6 +52,8 @@ export function sound(e: GameEvent) {
   if (e.t === 'gutter') tone(320, 60, .4, 'sine', .08)
   else if (e.t === 'boom') tone(110, 34, .22, 'sawtooth', .045)
   else if (e.t === 'swing') tone(320, 120, .09, 'triangle', .05)
+  else if (e.t === 'touch') tone(170, 60, .1, 'square', .04)
+  else if (e.t === 'dmg' && e.told && !e.crit) return
   else if (e.t === 'dmg') e.mine ? tone(e.crit ? 260 : 170, 60, .1, 'square', .04) : tone(120, 45, .18, 'sawtooth', .07)
   else if (e.t === 'pickup') { tone(660, 680, .06, 'square', .03); tone(990, 1000, .08, 'square', .03, .06) }
   else if (e.t === 'chip') { tone(e.kind === 'wood' ? 210 : 880, e.kind === 'wood' ? 110 : 520, .06, 'square', .03); tone(130, 60, .07, 'triangle', .07) }

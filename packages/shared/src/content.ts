@@ -283,6 +283,10 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
 export const SCALE = {
   hp: .18, hpCurve: .04, dmg: .11, dmgCurve: .018,
   /** Shorter windups and rests per level, down to a floor. */
+  /** Player level a floor expects per floor of depth, and how much of anything beyond it creatures match. */
+  expect: 1.3, follow: .7,
+  /** Extra life and damage for each person after the first. */
+  crowdHp: .6, crowdDmg: .15,
   haste: .012, minPace: .62,
   /** From this floor on, waking one enemy wakes the others near it. */
   alertDepth: 3, alertRange: 5,
