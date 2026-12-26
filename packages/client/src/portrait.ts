@@ -1,6 +1,6 @@
 // The close-up character and item art for the gear screen. Item models are shared: what sits in a slot
 // is the same shape the character is wearing.
-import { BASES, CLASSES, RARITY_COLOUR } from '@underlight/shared'
+import { BASES, CLASSES, RARITY_COLOUR, shapeOf } from '@underlight/shared'
 import type { ClassId, Rarity } from '@underlight/shared'
 import { Clay, mat } from './clay.ts'
 import type { Mat } from './clay.ts'
@@ -164,7 +164,7 @@ function ring(C: Clay, base: string, rar: Rarity) {
 // ---- the people
 interface Who { skin: string; main: string; legs: string; boots: string; W: number; iris: string; robe?: boolean }
 const WHO: Record<ClassId, Who> = {
-  bulwark: { skin: '#c68e6c', main: '#4f7690', legs: '#465064', boots: '#38424f', W: 24, iris: '#6f94b0' }, duellist: { skin: '#cf9672', main: '#a8323e', legs: '#3b3651', boots: '#33283a', W: 19, iris: '#6b4a8c' },
+  bulwark: { skin: '#c68e6c', main: '#4a83ad', legs: '#465064', boots: '#38424f', W: 24, iris: '#6f94b0' }, duellist: { skin: '#cf9672', main: '#a8323e', legs: '#3b3651', boots: '#33283a', W: 19, iris: '#6b4a8c' },
   ravager: { skin: '#94634a', main: '#6d4230', legs: '#574433', boots: '#3a2a20', W: 25, iris: '#4f8a86' }, coinwright: { skin: '#e2b592', main: '#2f7560', legs: '#483a52', boots: '#30263a', W: 19, iris: '#c9962e' },
   hedgewitch: { skin: '#bd8e72', main: '#5f4c8b', legs: '#3b3050', boots: '#2f2740', W: 18.5, iris: '#6fae4c', robe: true }, haemancer: { skin: '#dfc9c6', main: '#2f2740', legs: '#3b3046', boots: '#221c2e', W: 19, iris: '#d8304f' },
   wickpriest: { skin: '#84563f', main: '#dccdaa', legs: '#6b4636', boots: '#4b3226', W: 20, iris: '#d8a43f', robe: true }, stillhand: { skin: '#a97150', main: '#cc7030', legs: '#584659', boots: '#d8c6a4', W: 21, iris: '#5b3a2c' },
@@ -188,7 +188,7 @@ function draw(C: Clay, l: Look, f: number) {
   torso(() => {
     if (cls === 'duellist') for (const i of [0, 1]) C.poly([[-6, 0], [-20, 6 + i * 5], [-38 - sway * 2, 20 + i * 12], [-50 - sway * 3, 44 + i * 15], [-42 - sway * 2, 46 + i * 14], [-26, 26 + i * 8], [-10, 12]], weave(i ? '#e2ad4e' : '#b9822f'), { soft: true, bevel: 5, fold: [4, .2] })
     if (cls === 'haemancer') { C.poly([[-W, 4], [W, 4], [W + 13 + sway, 116], [W - 4, 122], [0, 112], [-W + 2, 122], [-W - 15 - sway, 114]], weave('#571a30'), { fold: [11, .4], curve: .4 }); for (const [x, y, r] of [[-41, 6, 4], [-46, 34, 3], [-36, 62, 3.6], [38, -14, 3], [-28, -20, 2.4]] as const) { const d = Math.sin(f * 1.6 + x) * 2; C.ell(x, y + d, r, r * 1.15, mat('#cf2646', 1)); C.ell(x - r * .3, y + d - r * .4, r * .3, r * .3, mat('#ffb3bf', 0, undefined, true)) } }
-    if (cls === 'wickpriest' || cls === 'bulwark') C.poly([[-W + 3, 2], [W - 3, 2], [W + 8 + sway, 112], [0, 118], [-W - 8 - sway, 112]], weave(cls === 'bulwark' ? '#31506a' : '#7d3443'), { fold: [10, .34], curve: .4 })
+    if (cls === 'wickpriest' || cls === 'bulwark') C.poly([[-W + 3, 2], [W - 3, 2], [W + 8 + sway, 112], [0, 118], [-W - 8 - sway, 112]], weave(cls === 'bulwark' ? '#35618a' : '#7d3443'), { fold: [10, .34], curve: .4 })
     if (cls === 'stillhand') C.tube([[-4, -20, 2.4], [-20 - sway, -14, 2], [-32 - sway * 3, 2, 1.4]], weave('#8d3f4d'))
   })
   if (bareHead && !['bulwark', 'stillhand', 'ravager', 'wickpriest', 'duellist'].includes(cls)) head(() => { const [col, len] = ({ coinwright: ['#d6cbe2', 34], hedgewitch: ['#b9b29c', 40], haemancer: ['#e4dbe6', 24] } as Record<string, [string, number]>)[cls]!; for (let i = -5; i <= 5; i++) C.tube([[i * 2, -4, 4], [i * 2.7, 10, 3.8], [i * 3 - sway * .5, len - Math.abs(i) * 1.6, 1.4]], hairOf(col), { dv: -.06 }) })
@@ -267,7 +267,7 @@ function draw(C: Clay, l: Look, f: number) {
     }
     if (g.helm) { helm(C, g.helm.base, g.helm.rarity, w.main, false, f); beard(); return }
     beard()
-    if (cls === 'bulwark') { C.poly([[-10, 6], [-14, 15], [0, 20], [15, 15], [11, 6]], BRASS, { curve: .7 }); C.poly([[-11, 10], [-11.6, -4], [-8, -13], [1, -21], [8, -13], [12, -4], [11, 10], [4, 14]], STEEL, { curve: .85, bevel: 2 }); C.ell(1, -22, 3, 3.4, BRASS); C.poly([[1.6, -18], [4, -14], [4.8, 13], [2.6, 13]], BRASS, { bevel: 1 }); C.poly([[-11.6, -4.6], [12, -4.6], [12, -2], [-11.6, -2]], BRASS, { curve: .7 }); C.poly([[-6, -1.4], [11.8, -1.4], [11.6, 1.4], [-6, 1.4]], INKY, { dv: -.2, bevel: 0 }); for (const y of [5, 7.6]) for (const x of [-4, -1, 7, 10]) C.tube([[x, y, .6], [x, y + .8, .6]], INKY) }
+    if (cls === 'bulwark') { C.poly([[-10, 6], [-14, 15], [0, 20], [15, 15], [11, 6]], BRASS, { curve: .7 }); C.poly([[-11, 10], [-11.6, -4], [-8, -13], [1, -21], [8, -13], [12, -4], [11, 10], [4, 14]], STEEL, { curve: .85, bevel: 2 }); { const pl = mat('#4a9fd0', 0, (x, y) => Math.sin(x * 1.3 + y * .5) * .09); for (const [x, y, u, v, r] of [[-7, -35, -24, -27, 3], [-6, -38, -22, -34, 3.2], [-3, -40, -16, -41, 3.4]] as const) C.tube([[1, -23, 2.4], [x, y + 3, r + 1.4], [(x + u) / 2, (y + v) / 2, r], [u, v + 3, .8]], pl) } C.ell(1, -22, 3, 3.4, BRASS); C.poly([[1.6, -18], [4, -14], [4.8, 13], [2.6, 13]], BRASS, { bevel: 1 }); C.poly([[-11.6, -4.6], [12, -4.6], [12, -2], [-11.6, -2]], BRASS, { curve: .7 }); C.poly([[-6, -1.4], [11.8, -1.4], [11.6, 1.4], [-6, 1.4]], INKY, { dv: -.2, bevel: 0 }); for (const y of [5, 7.6]) for (const x of [-4, -1, 7, 10]) C.tube([[x, y, .6], [x, y + .8, .6]], INKY) }
     if (cls === 'duellist') { C.poly([[-11, 4], [-12.4, -6], [-7, -14.6], [3, -16.6], [10, -12], [11, -5], [6, -9], [0, -7], [-5, -9], [-8, -2]], H, { soft: true, bevel: 4 }); for (const [x, y, u, v] of [[-6, -13, -13, -17], [-1, -15, -5, -22], [4, -15, 5, -22], [8, -12, 13, -17], [6, -11, 11, -5], [-1, -11, 3, -4]] as const) C.tube([[x, y, 3], [(x + u) / 2, (y + v) / 2 - 1, 2.2], [u, v, .6]], H); C.tube([[-10, -4, 2.6], [-12, 6, 1]], H); C.tube([[-4, 1.6, .5], [-1, 6, .5]], mat('#a8544a'), { flush: true }) }
     if (cls === 'ravager') { for (let i = -4; i <= 4; i++) C.tube([[i * 2.2, -9, 3.4], [i * 2.8 - 2, -17, 2.6], [i * 3.4 - 5, -24 + Math.abs(i) * 1.6, .7]], H); C.poly([[-10.6, -7], [0, -10], [10.6, -6.6], [10.6, -4], [0, -7], [-10.6, -4]], mat('#3f7d78', .3), { curve: .5 }); C.ell(3, -8.4, 1.6, 1.6, BRASS); C.tube([[-9, -4, 2.6], [-11, 12, 1.4]], H); C.tube([[-11.4, 8, 1.6], [-11.4, 9.6, 1.6]], BRASS); C.tube([[6, 1, .7], [9, 4, .7]], mat('#4f8a86'), { flush: true }) }
     if (cls === 'coinwright') { C.poly([[-10, 2], [-11.6, -7], [0, -12], [11, -7], [10.6, -3], [3, -8], [-6, -5]], H, { soft: true }); C.tube([[-10, -4, 3], [-12, 12, 2.4], [-11, 28, 1]], H); C.ell(.6, -8.6, 19, 4.6, mat('#245a4b'), {}, -.06); C.poly([[-9, -9], [-8, -22], [9, -23], [11, -10], [0, -7]], mat('#2f7560'), { curve: .8, bevel: 2 }); C.poly([[-9, -12.6], [10.6, -13.4], [11, -9.6], [0, -7.4], [-9.2, -9]], GOLD, { curve: .7, bevel: 1 }); C.ell(6, -14, 4, 4.6, GOLD); C.ell(6, -14, 2.4, 2.8, BRASS); C.tube([[-6, -13, 1], [-14, -24, 1.6], [-20, -22, .6]], mat('#e2607f')) }
@@ -284,8 +284,9 @@ export const portrait = (l: Look, f: number): Sprite => once(`p${l.key}${f}`, ()
 export const portraitGround = GROUND
 
 /** `long` stands a weapon upright for the tall slot; otherwise it lies corner to corner. */
-export const icon = (base: string, rar: Rarity, w: number, h: number, long = false): Sprite => once(`i${base}${rar}${w}x${h}${long}`, () => {
-  const C = new Clay(w, h), b = BASES.find(q => q.name === base)!, m = Math.min(w, h)
+export const icon = (named: string, rar: Rarity, w: number, h: number, long = false): Sprite => once(`i${named}${rar}${w}x${h}${long}`, () => {
+  // most items borrow the picture of another, and every screen that shows one asks by its own name
+  const base = shapeOf(named), C = new Clay(w, h), b = BASES.find(q => q.name === base)!, m = Math.min(w, h)
   if (b.slot === 'weapon') {
     const [a, z, hw] = SPAN[base]!, short = base === 'Weighted Purse' || base === 'Brass Censer', wraps = base === 'Knotted Wraps', ang = wraps ? -PI / 2 : long ? (short ? PI / 2 : -PI / 2) : short ? PI / 4 : -PI / 4
     const room = long ? h - 8 : m * (wraps ? .86 : 1.26), k = Math.min(1.5, room / (z - a), (long ? w - 6 : m * .8) / (hw * 2)); const mid = (a + z) / 2 * k; C.at(w / 2 - Math.cos(ang) * mid, h / 2 - Math.sin(ang) * mid, k, ang); weapon(C, base, rar)
@@ -313,3 +314,5 @@ export const alcove = (cls: ClassId, w: number, h: number): Sprite => once(`a${c
   }
   c.putImageData(img, 0, 0); return cv
 })
+/** The same figure before it is baked, for rig.ts, which bends it into other poses. */
+export const sculpt = draw

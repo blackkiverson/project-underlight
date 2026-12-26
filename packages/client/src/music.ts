@@ -58,14 +58,14 @@ export class Band {
 }
 
 /** Seconds per step. */
-export const stepOf = (mode: Mode, m: Mood) => mode === 'town' ? (m.kind < 0 ? .315 : m.solo ? .29 : .262) : mode === 'wild' ? .3 : mode === 'boss' ? .158 : mode === 'overdue' ? .17 : [.3, .215, .19, .33][m.area]!
+export const stepOf = (mode: Mode, m: Mood) => mode === 'town' ? (m.kind < 0 ? .315 : m.solo ? .29 : .262) : mode === 'wild' ? .3 : mode === 'boss' ? .158 : mode === 'overdue' ? .17 : [.3, .215, .19, .33, .34, .31, .36][m.area]!
 
 /** How loud each piece sits and how much of the room is heard, so no place jumps out at you. */
-export const levels = (mode: Mode, area: number) => ({ gain: mode === 'town' ? 1.35 : mode === 'wild' ? 1 : mode === 'boss' ? .95 : mode === 'overdue' ? .72 : [.95, .85, .8, 1.1][area]!, room: mode === 'town' ? .5 : mode === 'boss' ? .5 : .85 })
+export const levels = (mode: Mode, area: number) => ({ gain: mode === 'town' ? 1.35 : mode === 'wild' ? 1 : mode === 'boss' ? .95 : mode === 'overdue' ? .72 : [.95, .85, .8, 1.1, 1, 1, 1.05][area]!, room: mode === 'town' ? .5 : mode === 'boss' ? .5 : .85 })
 
 /** Play one step. `i` counts up from the moment the piece starts. */
 export function play(b: Band, mode: Mode, m: Mood, i: number, t: number) {
-  if (mode === 'town') town(b, m, i, t); else if (mode === 'wild') reach(b, m, i, t); else if (mode === 'boss') boss(b, m, i, t); else if (mode === 'overdue') overdue(b, m, i, t); else [ossuary, counting, kiln, orchard][m.area]!(b, m, i, t)
+  if (mode === 'town') town(b, m, i, t); else if (mode === 'wild') reach(b, m, i, t); else if (mode === 'boss') boss(b, m, i, t); else if (mode === 'overdue') overdue(b, m, i, t); else [ossuary, counting, kiln, orchard, winter, soft, choir][m.area]!(b, m, i, t)
 }
 
 /** Lute, whistle, fiddle and a frame drum. Kinder choices bring more players; crueller ones send them home. */
@@ -128,6 +128,35 @@ function orchard(b: Band, m: Mood, i: number, t: number) {
   if (k === 34) b.breath(t, st * 14, .1, 1300); if (turn === 3 && hash(i, 34) > .8) b.fiddle(t, hz(S, 7 + Math.floor(hash(i, 35) * 3), 1), st * 3, .016, 3000)
   if (m.heat > .15) { const h = m.heat; if (i % 6 === 0) b.drum(t, 48, .4 * h + .08, .5, .1); if (i % 6 === 1) b.drum(t, 44, .24 * h, .4, .1); if (i % 3 === 0) b.pluck(t, hz(S, [0, 1, 0, 4][(i / 3) % 4]!, -2), .17 * h, .75); if (i % 12 === 0) b.swarm(t, hz(S, 0, 0), st * 12, .035 * h, 1.03) }
 }
+/** The Long Winter: glass bells over almost nothing, the town's tune slowed until it hardly moves, and a low voice under the ice. */
+function winter(b: Band, m: Mood, i: number, t: number) {
+  const S = Math.floor(i / 64) % 2 ? PHRYGIAN : MINOR, k = i % 64, st = .34, h = m.heat, root = [0, 5, 3, 1][Math.floor(k / 16)]!
+  if (k % 32 === 0) { b.drone(t, hz(S, root, -3), st * 32, .07, 240); b.breath(t + st * 6, st * 22, .08, 2100) }
+  if (k % 16 === 0) b.choir(t, [hz(S, root, 0), hz(S, root + 4, 0)], st * 13, .085, .7)
+  if (k % 4 === 0) { const n = A[(k / 4 * 3) % 48]; if (typeof n === 'number' && n === n) { b.bell(t, hz(S, n, 1), .034, 4); b.box(t + st * 1.5, hz(S, n, 2), .016, 9) } }
+  if (hash(i, 61) > .93) b.bell(t, hz(S, 7 + Math.floor(hash(i, 62) * 6), 1), .018, 5); if (hash(i, 63) > .985) b.tick(t, 4200, .12)
+  if (h > .15) { const s = i % 8; if (s === 0 || s === 3) b.drum(t, s ? 50 : 42, (s ? .24 : .42) * h + .06, .55, .1); if (s % 2 === 0) b.pluck(t, hz(S, root + [0, 1, 0, 4][s / 2]!, -2), .16 * h, .7); if (h > .6 && s === 0) b.fiddle(t, hz(S, root + 7, 0), st * 7, .035 * h, 2600) }
+}
+/** Deep, slow and wet: plucked bubbles over a bass that breathes, and a flute that has lost its way in the dunes. */
+function soft(b: Band, m: Mood, i: number, t: number) {
+  const S = Math.floor(i / 96) % 2 ? HARMONIC : DORIAN, k = i % 96, st = .31, h = m.heat, root = [0, 3, 1, 4, 0, 5][Math.floor(k / 16)]!
+  if (k % 48 === 0) { b.drone(t, hz(S, 0, -3), st * 48, .08, 200); b.breath(t + st * 10, st * 20, .06, 500) }
+  if (k % 16 === 0) { b.pluck(t, hz(S, root, -2), .2, .85); b.choir(t, [hz(S, root, -1), hz(S, root + 4, -1)], st * 12, .05, .5) }
+  if ([3, 6, 7, 11, 14].includes(k % 16)) b.box(t, hz(S, root + [2, 4, 7, 9, 5][[3, 6, 7, 11, 14].indexOf(k % 16)]!, k % 32 > 15 ? 1 : 0), .04, 12)
+  const call = [[8, 7, 3], [11, 8, 2], [13, 6, 9], [56, 9, 2], [58, 8, 2], [60, 7, 2], [62, 4, 10]].find(q => q[0] === k); if (call) b.flute(t, hz(S, call[1]!, 0), st * call[2]!, .05)
+  if (hash(i, 71) > .92) b.box(t, hz(S, 7 + Math.floor(hash(i, 72) * 7), 1), .03, 20)
+  if (h > .15) { const s = i % 8; if (s === 0 || s === 5) b.drum(t, s ? 78 : 52, (s ? .2 : .38) * h + .05, .4, .2); if (s % 2) b.drum(t, 130, .1 * h, .12, .5); b.pluck(t, hz(S, root + [0, 4, 0, 5][i % 4]!, -2), .13 * h, .7) }
+}
+/** Court is in session. An organ of voices that climbs and does not arrive, with bells over it. */
+function choir(b: Band, m: Mood, i: number, t: number) {
+  const S = Math.floor(i / 128) % 2 ? HARMONIC : MINOR, k = i % 64, st = .36, h = m.heat, root = [0, 2, 3, 4][Math.floor(k / 16)]!
+  if (k % 32 === 0) b.drone(t, hz(S, 0, -3), st * 32, .06, 420)
+  if (k % 8 === 0) b.choir(t, [hz(S, root, -1), hz(S, root + 2, 0), hz(S, root + 4, 0), hz(S, root + 7 + (k % 16 ? 1 : 0), 0)], st * 8.5, .1, .9)
+  if (k % 16 === 0) { b.horn(t, hz(S, root, -2), st * 10, .05, 700); b.bell(t, hz(S, root + 7, 1), .035, 6) }
+  if (k % 16 === 10 || k % 16 === 13) b.bell(t, hz(S, root + (k % 16 === 10 ? 9 : 11), 1), .022, 5)
+  if (hash(i, 81) > .95) b.breath(t, st * 6, .05, 3200)
+  if (h > .15) { const s = i % 8; if (s === 0 || s === 3) b.drum(t, s ? 60 : 44, (s ? .22 : .42) * h + .05, .5, .1); if (s % 2 === 0) b.pluck(t, hz(S, root + [0, 2, 4, 7][s / 2]!, -1), .14 * h, .6); if (h > .6 && s === 0) b.fiddle(t, hz(S, root + 9, 0), st * 7, .035 * h, 3000) }
+}
 /** Wind over open ground, a pipe a long way off, and a walking pulse that turns into a chase. */
 function reach(b: Band, m: Mood, i: number, t: number) {
   const S = DORIAN, st = .3, k = i % 96, s = i % 12, bar = Math.floor(k / 12), root = [0, 0, 5, 3, 0, 6, 3, 4][bar]!, h = m.heat
@@ -138,12 +167,12 @@ function reach(b: Band, m: Mood, i: number, t: number) {
   if (h > .15) { if (s % 3 === 0) b.drum(t, s ? 74 : 54, (s ? .16 : .34) * h + .05, .3, .3); if (s === 4 || s === 10) b.drum(t, 96, .13 * h, .16, .4); b.pluck(t, hz(S, root + [0, 4, 7][i % 3]!, -2), .12 * h, .7); if (h > .6 && s === 0) b.fiddle(t, hz(S, root + 7, -1), st * 10, .05 * h, 1500) }
 }
 function boss(b: Band, m: Mood, i: number, t: number) {
-  const S = [PHRYGIAN, HARMONIC, FORGE, PHRYGIAN][m.area]!, k = i % 128, s = i % 16, bar = Math.floor(k / 16), st = .158, root = [0, 0, 1, 0, 3, 1, 5, 4][bar]!
+  const S = [PHRYGIAN, HARMONIC, FORGE, PHRYGIAN, MINOR, HARMONIC, MINOR][m.area]!, k = i % 128, s = i % 16, bar = Math.floor(k / 16), st = .158, root = [0, 0, 1, 0, 3, 1, 5, 4][bar]!
   if (s === 0 || s === 3 || s === 6 || s === 10) b.drum(t, 50, s ? .26 : .4, .42); if (s === 4 || s === 12) b.drum(t, 118, .2, .2, .7); if (s > 12 && bar % 2) b.drum(t, 80 + s * 3, .2, .18)
   b.pluck(t, hz(S, root + [0, 0, 7, 0, 4, 0, 2, 1][i % 8]!, -2), .17, .7)
   if (s === 0) { b.horn(t, hz(S, root, -2), st * 10, .11, 800); b.choir(t, [hz(S, root, -1), hz(S, root + 2, -1), hz(S, root + 4, -1)], st * 14, .15) }
   if (k >= 64 && i % 4 === 0) { const n = B[((k - 64) / 4 * 3) % 48]; if (typeof n === 'number' && n === n) { b.fiddle(t, hz(S, n, 0), st * 3.6, .06, 2400); b.horn(t, hz(S, n, -1), st * 3, .05, 1100) } }
-  if (m.area === 0 && s === 8) b.bell(t, hz(S, root, 0), .05, 2); if (m.area === 1) b.tick(t, i % 2 ? 3100 : 2300, .1); if (m.area === 2 && (s === 4 || s === 12)) b.anvil(t, 520, .05); if (m.area === 3 && i % 6 === 0) b.box(t, hz(S, A[(i / 2) % 48] || 4, 1), .06, 22)
+  if (m.area === 0 && s === 8) b.bell(t, hz(S, root, 0), .05, 2); if (m.area === 1) b.tick(t, i % 2 ? 3100 : 2300, .1); if (m.area === 2 && (s === 4 || s === 12)) b.anvil(t, 520, .05); if (m.area === 4 && s % 8 === 4) b.bell(t, hz(S, root + 4, 1), .04, 2.5); if (m.area === 3 && i % 6 === 0) b.box(t, hz(S, A[(i / 2) % 48] || 4, 1), .06, 22)
 }
 /** No tune. A heart, a rising crowd of strings, and an interval that never resolves. Closer means faster and louder. */
 function overdue(b: Band, m: Mood, i: number, t: number) {

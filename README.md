@@ -14,12 +14,12 @@ npm run build
 - `packages/shared`: all rules, with no DOM or rendering. `step(world, inputs, dt)` is the only thing that advances the world and it already accepts several players, so it can move to a room server.
 - `packages/client`: canvas renderer, interface, input, sound. All art is drawn in code. `model.ts` turns small solid models into pixels from one fixed high angle; `cast.ts` (people and creatures) and `village.ts` (houses, props) are built on it. Every drawing function returns a canvas, so real sprites can replace them one at a time.
 
-Balance lives in `content.ts` (classes, enemies, loot, guilds, Overdue odds) and `tree.ts` (the web).
+Balance lives in `content.ts` (classes, enemies, loot, guilds, Overdue odds) and `tree.ts` (the skill tree), `callings.ts` (three callings a class) and `prep.ts` (troubles and brews).
 
 Known gap: saves are in the browser, so closing the tab during an Overdue fight avoids the loss of worn gear. A server-side save fixes this.
 
 ## Dungeons
-Four dungeons of three floors each, looping after floor 12 with tougher versions. `ROSTER` and `MASTER` in `content.ts` say who lives where; no creature is shared, and a test enforces it. Their models are in `cast.ts`. Floors hold crowds: weak `swarm` creatures around a few leaders.
+Seven dungeons of three floors each, 21 places in all (`biomes.ts`), looping after floor 21 with tougher versions. Every floor has a warden in a sealed hall (`WARDENS`, `World.hold`), and the stairs stay shut until it is dead. `ROSTER` and `MASTER` in `content.ts` say who lives where; no creature is shared, and a test enforces it. Their models are in `cast.ts`. Floors hold crowds: weak `swarm` creatures around a few leaders.
 
 ## Difficulty
 `npm run balance -- curve <class>` plays a simple bot through several floors with typical gear. Use it after changing any numbers. It is a rough guide: a person plays better than the bot.
@@ -48,8 +48,8 @@ Four dungeons of three floors each, looping after floor 12 with tougher versions
 ## Hosting
 Every push to `main` runs the tests, builds and publishes to GitHub Pages (`.github/workflows/pages.yml`). Paths are relative, so it works from any folder. Saves live in the browser for each web address, so the hosted game and `localhost` have separate ones.
 
-## Dungeon view
-`turn.ts` shows dungeons at an angle, like the city's houses. Only the picture turns: the rules, maps and saves are unchanged, and `main.ts` turns movement and aim back. `V` switches to the straight view. `ANGLE` sets how far it turns.
+## Dungeon floors
+Each floor of `biomes.ts` has its own art. `looks.ts` holds the colours, `floors.ts` the ground, wall tops and wall faces, `props.ts` everything that stands or lies about, `air.ts` what moves (liquids under the floor, weather, eyes in the dark). `dungeon.ts` puts them together when a floor opens. `PLAN` in `map.ts` says how each floor is dug.
 
 ## Touch
 `touch.ts` turns thumbs into the same `Input` as the keyboard: a stick on the left, attack, three skills and the dash on the right. A tap picks the nearest enemy in sight, a drag aims. It switches on with the first touch and off with the first mouse click. `npm run dev:phone` serves the game to other devices on your Wi-Fi, on port 5198. Saves stay on each device.
@@ -70,3 +70,6 @@ Every push to `main` runs the tests, builds and publishes to GitHub Pages (`.git
 - `client/src/net.ts` moves your own character at once, replays anything the server has not confirmed, and shows everything else slightly late. `LAGS` holds the pretend distances.
 - `shared/acts.ts` is every menu change you can make underground. Alone it runs on the spot; online it is sent as an order.
 - Characters are copies and nothing is saved. Real online characters must live on the server.
+
+### Going down
+With a friend still standing, running out of life puts you on the ground (`Player.down`) instead of ending the run. `dead` is true as well, so every rule that ignores the fallen still does. A friend presses F beside you and keeps still for 3 seconds (`RESCUE` in `sim.ts`); a Wickpriest needs half that. The clock is 30 seconds, then 20, then 10 on the same floor, and it waits while somebody is helping. `die` decides between down and lost, `perish` is the loss itself. Alone, or beaten by a stranger, you are lost at once.

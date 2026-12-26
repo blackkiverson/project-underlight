@@ -109,3 +109,7 @@ for (let i = 0; i < 8; i++) {
   let last = `b${i}-t5`; for (let k = 1; k <= 5; k++) { const id = at(C + 'r' + k, k / 6, 930, 0, sm(k < 3 ? i : j, k)); link(last, id); last = id } link(last, `b${j}-t5`)
 }
 export const TREE_NODES = Object.values(TREE)
+
+/** Lamps: a ring of six round something that matters. Own all seven and the lamp comes on, and what is in the middle counts half as much again. */
+export const LAMPS: { id: string; ring: string[] }[] = TREE_NODES.filter(n => n.kind === 'notable' && TREE[n.id + '0'] && TREE[n.id + '5']).map(n => ({ id: n.id, ring: [0, 1, 2, 3, 4, 5].map(k => n.id + k) }))
+export const lampsLit = (nodes: readonly string[]): string[] => { const own = new Set(nodes); return LAMPS.filter(l => own.has(l.id) && l.ring.every(k => own.has(k))).map(l => l.id) }

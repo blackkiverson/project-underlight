@@ -7,7 +7,7 @@ import { between, canUse, int, pick, rnd, rollItem, STASH_MAX } from './profile.
 import type { Item, Profile, Rng } from './profile.ts'
 
 export const WILD_NAME = 'The Unlit Reach'
-export type MatId = 'iron' | 'wood' | 'glass' | 'dusk' | 'relic'
+export type MatId = 'iron' | 'wood' | 'glass' | 'dusk' | 'relic' | 'herb' | 'salt'
 export type Mats = Partial<Record<MatId, number>>
 /** `from`: how far out it starts to appear, 0 at the gate to 1 at the far edge. */
 export const MATS: Record<MatId, { name: string; source: string; colour: string; from: number; weight: number; dig: number; about: string }> = {
@@ -15,10 +15,16 @@ export const MATS: Record<MatId, { name: string; source: string; colour: string;
   wood: { name: 'Heartwood', source: 'fallen giant', colour: '#8fbf6a', from: 0, weight: 5, dig: 1, about: 'Set into an item, it gives life.' },
   glass: { name: 'Stormglass', source: 'stormglass', colour: '#7fd4f0', from: .25, weight: 3, dig: 1.4, about: 'Set into an item, it gives elemental power.' },
   dusk: { name: 'Duskstone', source: 'duskstone', colour: '#b58be8', from: .5, weight: 3, dig: 1.6, about: 'Set into an item, it gives raw damage.' },
+  herb: { name: 'Lampwort', source: 'lampwort', colour: '#ffd978', from: 0, weight: 7, dig: .8, about: 'Goes into every draught.' },
+  salt: { name: 'Grave Salt', source: 'salt crust', colour: '#e6e2f0', from: .2, weight: 4, dig: 1, about: 'For oils and salves.' },
   relic: { name: 'Relic Shard', source: 'old cairn', colour: '#f2c14e', from: .4, weight: 1, dig: 2.4, about: 'Three make an item Storied at least.' },
 }
 export const MAT_IDS = Object.keys(MATS) as MatId[]
 export const WILD: EnemyId[] = ['gorsehog', 'dimmoth', 'fenlight', 'peatman'], WILD_BOSS: EnemyId = 'hollowhart'
+/** Things nobody goes looking for. One falls out of the sky; the others were there all along. */
+export const TERRORS: EnemyId[] = ['ashwyrm', 'tarnmaw', 'lodeback']
+/** What each leaves in every bag. */
+export const SPOILS: Partial<Record<EnemyId, Partial<Record<'iron' | 'wood' | 'glass' | 'dusk' | 'relic' | 'herb' | 'salt', number>>>> = { hollowhart: { relic: 3 }, ashwyrm: { relic: 4, glass: 6, dusk: 6 }, tarnmaw: { relic: 2, herb: 8, salt: 8 }, lodeback: { relic: 2, iron: 14, glass: 5, dusk: 5 } }
 /** Something to dig. Each strike takes one from `left`. */
 export interface Lode { id: number; kind: MatId; x: number; y: number; left: number }
 
@@ -40,25 +46,39 @@ export function makeWild(r: Rng): GameMap {
   road(GATE_X, gy, 44, 36, 1.5); road(44, 36, HART_X, hy, 1.5); road(24, gy, 56, up, 1.1); road(56, up, HART_X, hy, 1.1); road(24, gy, 50, low, 1.1); road(50, low, HART_X, hy, 1.1)
   clear(GATE_X + 1, gy, 3.5, GROUND.dirt); clear(HART_X, hy, 6.5, GROUND.cobble)
   const put = (kind: string, x: number, y: number, v = 0, solid = true) => { m.props.push({ kind, x: x + .5, y: y + .9, w: 1, h: 1, v }); if (solid) m.solid[y * w + x] = 2 }
-  m.props.push({ kind: 'arch', x: GATE_X, y: gy + .4, w: 3, h: 1, v: 0 })
+  m.props.push({ kind: 'arch', x: GATE_X, y: gy, w: 5, h: 1, v: 0 }); for (const x of [2, 7]) m.solid[(gy - 1) * w + x] = 2
   for (let i = 0; i < 9; i++) { const a = i / 9 * 6.283 + .35, x = Math.floor(HART_X + Math.cos(a) * 6), y = Math.floor(hy + Math.sin(a) * 5); if (inside(x, y)) put('menhir', x, y, i % 3) }
   // woods gather in drifts, thick at the borders
   const seeds = Array.from({ length: 15 }, () => [between(r, 10, 86), between(r, 4, h - 4), between(r, 3, 7)] as const)
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x, edge = Math.min(x, y, w - 1 - x, h - 1 - y); if (edge < 2) m.solid[i] = 1
     if (m.ground[i] !== GROUND.grass || m.solid[i] === 2) continue
-    const thick = Math.max(edge < 4 ? .5 : 0, ...seeds.map(([a, b, q]) => .3 * (1 - Math.hypot(x - a, y - b) / q))), c = rnd(r), open = edge > 0 && y > 0
-    if (open && c < thick) put('tree', x, y, pick(r, [3, 3, 3, 0, 0, 4]), edge >= 2); else if (c < .022 && edge > 2) put(pick(r, ['bush', 'bush', 'rock']), x, y, int(r, 0, 3)); else if (c > .86 && edge > 2) put('flowers', x, y, int(r, 0, 3), false)
+    const thick = Math.max(edge < 4 ? .5 : 0, ...seeds.map(([a, b, q]) => .3 * (1 - Math.hypot(x - a, y - b) / q))), c = rnd(r), open = edge > 0 && y > 0,
+      zone = Math.min(3, Math.floor(outAt(x) * 3.9)), wet = [i - 1, i + 1, i - w, i + w].some(n => m.ground[n] === GROUND.water)
+    // green woods by the gate, wind-bent pines on the moor, drowned trees in the bog, and only the dead ones past that
+    // nothing tall just in front of the gate, so it can be seen from the road
+    if (open && c < thick && x < 9 && y >= gy && y < gy + 6) put('bush', x, y, pick(r, [0, 5, 7]), edge >= 2)
+    else if (open && c < thick) put('tree', x, y, pick(r, [[8, 8, 8, 0, 2, 7], [5, 5, 5, 8, 8, 6], [6, 6, 9, 9, 5, 8], [6, 6, 6, 7, 7, 5]][zone]!), edge >= 2)
+    else if (wet && c > .74) put('reeds', x, y, zone < 2 ? 1 : 0, false)
+    else if (c < .034 && edge > 2) { const kind = pick(r, [['bush', 'bush', 'rock'], ['bush', 'bush', 'rock'], ['bush', 'stump', 'rock'], ['rock', 'rock', 'stump']][zone]!); put(kind, x, y, kind === 'bush' ? pick(r, [[0, 5, 7], [5, 5, 7], [6, 7, 7], [6, 5, 5]][zone]!) : int(r, 0, 3)) }
+    else if (c > .89 && edge > 2) put('flowers', x, y, pick(r, [[1, 4, 5], [4, 4, 7], [5, 5, 4], [4, 5, 6]][zone]!), false)
   }
   // only ground that can be walked to is worth anything
   const d = flow(m, Math.floor(m.start[0]), Math.floor(m.start[1]), 9999), walk = (x: number, y: number) => inside(x, y) && d[at(x, y)]! >= 0, far = (x: number, y: number, xs: readonly (readonly [number, number])[], q: number) => xs.every(o => Math.hypot(o[0] - x, o[1] - y) > q)
   const dug: [number, number][] = []
-  for (let t = 0; t < 4000 && dug.length < 34; t++) {
+  for (let t = 0; t < 4000 && dug.length < 46; t++) {
     const x = int(r, 9, w - 6), y = int(r, 4, h - 5); if (!walk(x, y) || m.ground[y * w + x] !== GROUND.grass || !far(x, y, dug, 5) || Math.hypot(x - HART_X, y - hy) < 8) continue
     // never in a gap one tile wide, so digging sites cannot close a way through
     if ([-1, 0, 1].some(b => [-1, 0, 1].some(a => !walk(x + a, y + b)))) continue
     const out = outAt(x), kinds = MAT_IDS.filter(k => out >= MATS[k].from).flatMap(k => Array<MatId>(MATS[k].weight).fill(k)); dug.push([x, y])
     m.lodes!.push({ id: m.lodes!.length + 1, kind: pick(r, kinds), x: x + .5, y: y + .6, left: int(r, 2, 4) }); m.solid[y * w + x] = 2
+  }
+  // what somebody built out here before the city did, never in the way
+  for (let t = 0, n = 0; t < 900 && n < 17; t++) {
+    const x = int(r, 12, w - 8), y = int(r, 5, h - 6); if (!walk(x, y) || m.ground[y * w + x] !== GROUND.grass || m.solid[y * w + x] || !far(x, y, dug, 3) || Math.hypot(x - HART_X, y - hy) < 8 || Math.hypot(x - m.start[0], y - m.start[1]) < 6 || m.props.some(p => (p.kind === 'ruin' || p.kind === 'runestone') && Math.hypot(p.x - x, p.y - y) < 7)) continue
+    if ([-2, -1, 0, 1, 2].some(b => [-2, -1, 0, 1, 2].some(a => !walk(x + a, y + b) || m.solid[at(x + a, y + b)]))) continue
+    if (n++ % 2) { put('runestone', x, y, int(r, 0, 5)); continue }
+    put('ruin', x, y, int(r, 0, 3)); m.solid[y * w + x - 1] = 2; m.solid[y * w + x + 1] = 2; m.props[m.props.length - 1]!.w = 2
   }
   const camps: [number, number][] = []
   for (let t = 0; t < 4000 && camps.length < 17; t++) {

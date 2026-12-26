@@ -50,6 +50,16 @@ function tone(f0: number, f1: number, dur: number, type: OscillatorType, vol: nu
 }
 export function sound(e: GameEvent) {
   if (e.t === 'gutter') tone(320, 60, .4, 'sine', .08)
+  else if (e.t === 'sealed') { tone(62, 30, 1.6, 'triangle', .3); tone(180, 40, .3, 'square', .06); tone(98, 96, 3.4, 'sine', .1, .3); tone(104, 103, 3.2, 'sine', .08, .5) }
+  else if (e.t === 'risen' || e.t === 'landed') { tone(150, 34, 1.9, 'sawtooth', .16); tone(96, 28, 2.2, 'sawtooth', .13, .05); tone(44, 20, 2.4, 'triangle', .32) }
+  else if (e.t === 'shadow') { tone(120, 45, 1.6, 'sine', .14); tone(900, 300, 1.2, 'sine', .02) }
+  else if (e.t === 'phase') { tone(70, 140, .8, 'sawtooth', .1); tone(466, 440, 1.4, 'sine', .05) }
+  else if (e.t === 'felled') [196, 294, 392, 494, 587].forEach((f, i) => tone(f, f, 2.4, 'sine', .07, i * .14))
+  else if (e.t === 'legend') { tone(55, 55, 1.6, 'sawtooth', .13); [220, 330, 440, 660, 880].forEach((f, i) => tone(f, f * 1.01, 1.1, 'triangle', .055, i * .05)); tone(2400, 200, .5, 'sawtooth', .03) }
+  else if (e.t === 'weave') { tone(140, 210, .5, 'sine', .08); if (e.gore) tone(300, 70, .5, 'sawtooth', .035) }
+  else if (e.t === 'sip') [330, 392, 523].forEach((f, i) => tone(f, f * 1.1, .14, 'sine', .07, i * .09))
+  else if (e.t === 'fx' && e.kind === 'bell') { [98, 196, 233, 294, 392].forEach((f, i) => tone(f, f * .995, 3 - i * .35, 'sine', .11 - i * .015)); tone(1200, 900, .2, 'triangle', .04) }
+  else if (e.t === 'fx' && ['spear', 'cuts', 'bloom', 'collapse', 'gout'].includes(e.kind)) { tone(80, 24, 1, 'sawtooth', .12); tone(48, 20, 1.2, 'triangle', .24); tone(e.kind === 'cuts' ? 2600 : 520, 120, .4, 'sawtooth', .04) }
   else if (e.t === 'boom') tone(110, 34, .22, 'sawtooth', .045)
   else if (e.t === 'swing') tone(320, 120, .09, 'triangle', .05)
   else if (e.t === 'touch') tone(170, 60, .1, 'square', .04)
@@ -78,5 +88,10 @@ export function sound(e: GameEvent) {
   else if (e.t === 'fx' && (e.kind === 'comet' || e.kind === 'vault' || e.kind === 'palm')) { tone(70, 22, 1.3, 'sawtooth', .16); tone(48, 20, 1.6, 'triangle', .3); tone(320, 40, .5, 'square', .05) }
   else if (e.t === 'fx' && e.kind === 'dawn') { tone(392, 392, 1, 'sine', .07); tone(523, 523, 1.1, 'sine', .06); tone(784, 784, 1.2, 'sine', .04) }
   else if (e.t === 'parry') tone(900, 420, .12, 'square', .05)
+  else if (e.t === 'down') { tone(196, 98, .9, 'triangle', .14); tone(147, 73, 1.4, 'sine', .14, .15) }
+  else if (e.t === 'raised') { tone(330, 330, .3, 'triangle', .1); tone(440, 440, .3, 'triangle', .1, .12); tone(660, 660, .7, 'sine', .12, .24) }
   else if (e.t === 'nearmiss') tone(500, 1500, .3, 'triangle', .07)
 }
+
+/** Somebody has gone quiet: a small bell, sharper at the very end. */
+export const nudge = (last: boolean) => { tone(last ? 990 : 660, last ? 980 : 655, .22, 'triangle', .09); if (!last) tone(880, 875, .3, 'triangle', .08, .18) }

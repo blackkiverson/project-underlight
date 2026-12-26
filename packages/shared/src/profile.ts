@@ -1,9 +1,12 @@
 // The persistent character: levelling, gear, the web, guilds. Pure functions over plain data.
 import { AFFIXES, BASES, CLASSES, DROP_WEIGHT, ENEMIES, GUILDS, SLOT_AFFIXES, SLOTS } from './content.ts'
 import type { BaseItem, ClassId, DebtorId, EnemyId, Fate, GuildId, Mods, Rarity, Slot, StatKey } from './content.ts'
-import { TREE } from './tree.ts'
+import { legendOf, LEGENDS } from './legends.ts'
+import { callingOf, CALLINGS, stepsOf } from './callings.ts'
+import { TREE, lampsLit } from './tree.ts'
 import type { KeystoneId } from './tree.ts'
 import type { Mats } from './wild.ts'
+import type { Brews } from './prep.ts'
 
 /** Small seedable generator, so a server and client can agree on a floor. */
 export interface Rng { s: number }
@@ -17,29 +20,34 @@ export const between = (r: Rng, a: number, b: number) => a + rnd(r) * (b - a)
 export const int = (r: Rng, a: number, b: number) => Math.floor(between(r, a, b + 1))
 export const pick = <T,>(r: Rng, xs: readonly T[]): T => xs[Math.floor(rnd(r) * xs.length)]!
 
-export interface Item { id: string; name: string; slot: Slot; rarity: Rarity; ilvl: number; power: number; mods: Mods; forged: number }
+export interface Item { id: string; name: string; slot: Slot; rarity: Rarity; ilvl: number; power: number; mods: Mods; forged: number; /** One of the named things, with an ability of its own. */ legend?: string; /** The place it was made for, by number: stronger there. */ home?: number }
 export interface Bounty { enemy: EnemyId; need: number; done: number; gold: number; xp: number }
 export interface Profile {
   v: 1; name: string; cls: ClassId; /** When they were made. Tells two characters with one name apart. */ born?: number; level: number; xp: number; points: number; gold: number
   nodes: string[]; gear: Partial<Record<Slot, Item>>; stash: Item[]
   guild: GuildId | null; standing: number; bounty: Bounty | null; deepest: number; overdueSlain: number; overdueLosses: number
-  /** The floor the shaft takes you to. */ floor: number
+  /** Which way of being your class you have chosen. */ calling?: string; /** Floor bosses beaten since the last legend. */ dry: number; /** The floor the shaft takes you to. */ floor: number
   /** What you decided about the people held below. */ folk: Partial<Record<DebtorId, Fate>>
   /** Whatever last took everything from you, still down there and still wearing it. */ grudge: Grudge | null
-  /** Ore, wood and stones, safe at home. */ mats: Mats
+  /** How wanted they are in the shared Reach, 1 to 5, while they are. */ heat?: number
+  /** Draughts and the like, ready to use. */ brews: Brews; /** Ore, wood and stones, safe at home. */ mats: Mats
 }
 export interface Grudge { kind: EnemyId; level: number; depth: number; name: string; gear: Item[] }
 /** Fill in anything a save from an older version does not have. */
-export function upgrade(p: Profile): Profile { p.floor ??= Math.max(1, p.deepest); p.folk ??= {}; p.grudge ??= null; p.mats ??= {}; return p }
+export function upgrade(p: Profile): Profile { p.floor ??= Math.max(1, p.deepest); p.folk ??= {}; p.grudge ??= null; p.mats ??= {}; p.dry ??= 0; p.brews ??= { mend: 2 }; return p }
 export type Stats = Record<StatKey, number> & { maxHp: number; maxFocus: number; power: number; keys: Set<KeystoneId> }
 
 export const xpFor = (level: number) => Math.round(110 * Math.pow(level, 1.5))
 export const guildRank = (p: Profile) => Math.min(5, Math.floor(Math.sqrt(p.standing / 20)))
 export const STASH_MAX = 60
+/** How much an Overdue can be carrying of yours: a full pack and everything you had on, twice over. Reading a save back must allow as many, or the rest is gone. */
+export const GRUDGE_MAX = 40
 
-export const baseOf = (it: Item | undefined): BaseItem | undefined => it && BASES.find(b => it.name.endsWith(b.name))
+export const baseOf = (it: Item | undefined): BaseItem | undefined => it && (it.legend ? BASES.find(b => b.name === legendOf(it)?.base) : BASES.find(b => it.name.endsWith(b.name)))
+/** The item whose picture this one borrows, however many steps away: Storm Chips look like Loaded Dice, which look like a Weighted Purse. Only the last has art. */
+export const shapeOf = (name: string): string => { for (let k = 0; k < 8; k++) { const l = BASES.find(b => b.name === name)?.like; if (!l) break; name = l } return name }
 /** Weapons and off-hand items belong to certain classes. Everything else fits anyone. */
-export function canUse(cls: ClassId, it: Item): boolean { const b = baseOf(it), t = CLASSES[cls].trained; return !b || (b.slot !== 'weapon' && b.slot !== 'off') || t[b.slot].includes(b.name) }
+export function canUse(cls: ClassId, it: Item): boolean { const l = legendOf(it); if (l) return l.cls.includes(cls); const b = baseOf(it), t = CLASSES[cls].trained; return !b || (b.slot !== 'weapon' && b.slot !== 'off') || t[b.slot].includes(b.name) }
 export const usedBy = (it: Item): ClassId[] => (Object.keys(CLASSES) as ClassId[]).filter(c => canUse(c, it))
 /** Armour of a weight you never trained in still fits, but gives half its armour. */
 /** Is this worth picking up for this class? Half: armour it can wear, for half the armour. */
@@ -60,6 +68,12 @@ export function retrain(p: Profile): [string, string][] {
   return out
 }
 
+/** A legend this class can use, avoiding ones it already has while there is a choice. */
+export function rollLegend(r: Rng, ilvl: number, cls: ClassId, have: readonly (string | undefined)[] = []): Item {
+  const mine = LEGENDS.filter(l => l.cls.includes(cls)), fresh = mine.filter(l => !have.includes(l.id)), l = pick(r, fresh.length ? fresh : mine), it = rollItem(r, ilvl, 0, 4, cls, BASES.find(b => b.name === l.base)!)
+  for (const k in l.mods) it.mods[k as StatKey] = +((it.mods[k as StatKey] ?? 0) + l.mods[k as StatKey]! * (1 + ilvl * .02)).toFixed(1)
+  return { ...it, name: l.name, legend: l.id }
+}
 export function starterWeapon(cls: ClassId): Item {
   const b = BASES.find(x => x.name === CLASSES[cls].weapon)!
   return { id: 'starter', name: `Borrowed ${b.name}`, slot: 'weapon', rarity: 0, ilvl: 1, power: b.power!, mods: { ...b.mods }, forged: 0 }
@@ -69,7 +83,7 @@ export function newProfile(cls: ClassId, name: string): Profile {
   return {
     v: 1, name, cls, level: 1, xp: 0, points: 1, gold: 20, nodes: [CLASSES[cls].startNode],
     gear: cls === 'bulwark' ? { weapon: starterWeapon(cls), off: starterShield() } : { weapon: starterWeapon(cls) },
-    stash: [], guild: null, standing: 0, bounty: null, deepest: 0, overdueSlain: 0, overdueLosses: 0, floor: 1, folk: {}, grudge: null, mats: {},
+    stash: [], guild: null, standing: 0, bounty: null, deepest: 0, overdueSlain: 0, overdueLosses: 0, floor: 1, folk: {}, grudge: null, mats: {}, dry: 0, brews: { mend: 2 },
   }
 }
 
@@ -82,6 +96,8 @@ export function derive(p: Profile): Stats {
   const c = CLASSES[p.cls]
   add(c.base); add(c.perLevel, p.level - 1)
   for (const id of p.nodes) { const n = TREE[id]; if (n) { add(n.mods); if (n.key) s.keys.add(n.key) } }
+  for (const id of lampsLit(p.nodes)) add(TREE[id]!.mods, .5)
+  for (const q of stepsOf(p)) if (q.mods) add(q.mods)
   for (const slot of SLOTS) { const it = p.gear[slot]; if (it) add(trainedIn(p.cls, it) || !it.mods.armour ? it.mods : { ...it.mods, armour: it.mods.armour / 2 }) }
   if (p.gear.weapon) s.power = p.gear.weapon.power
   if (p.guild) add(GUILDS[p.guild].mods, 1 + guildRank(p) * .2)
@@ -109,8 +125,8 @@ export function gainXp(p: Profile, xp: number): number {
 }
 
 export function canAllocate(p: Profile, id: string): boolean {
-  if (!Object.hasOwn(TREE, id)) return false // ids come from other people's computers
-  const n = TREE[id]
+  // the name comes from a player, and every object answers to 'constructor'
+  const n = Object.hasOwn(TREE, id) ? TREE[id] : undefined
   return !!n && p.points > 0 && !p.nodes.includes(id) && n.links.some(l => p.nodes.includes(l))
 }
 export function allocate(p: Profile, id: string): boolean {
@@ -214,3 +230,7 @@ export function buy(p: Profile, shelf: Item[], id: string): boolean {
   if (!it || p.gold < shopPrice(it) || p.stash.length >= STASH_MAX) return false
   p.gold -= shopPrice(it); p.stash.unshift(it); shelf.splice(i, 1); return true
 }
+
+/** What it costs to answer a different calling. The first is free. */
+export const recallCost = (p: Profile) => callingOf(p) ? 100 + p.level * 20 : 0
+export function choose(p: Profile, id: string): boolean { const c = CALLINGS.find(q => q.id === id), n = recallCost(p); if (!c || c.cls !== p.cls || p.level < 8 || c.id === p.calling || p.gold < n) return false; p.gold -= n; p.calling = id; return true }

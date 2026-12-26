@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanCarried, cleanProfile, canUse, retrain, allocate, BASES, bankHaul, dungeonOf, MASTER, ROSTER, CLASSES, derive, die, ENEMIES, equip, flow, makeCity, makePlayer, makeWorld, newProfile, NPCS, noInput, overdueChance, respec, rollItem, slotFor, SLOT_AFFIXES, spawn, step, TREE, TREE_NODES, unequip , DEBTORS, dropItem, gainXp, inHouse, reachable, settle, solidAt, upgrade, xpFor } from '../src/index.ts'
+import { readFileSync } from 'node:fs'
+import { shapeOf, BIOMES, GRAND, GROUND, biomeOf, cleanCarried, cleanProfile, canUse, retrain, allocate, BASES, bankHaul, dungeonOf, MASTER, ROSTER, CLASSES, derive, die, ENEMIES, equip, flow, makeCity, makePlayer, makeWorld, newProfile, NPCS, noInput, overdueChance, respec, rollItem, slotFor, SLOT_AFFIXES, spawn, step, TREE, TREE_NODES, unequip, DEBTORS, dropItem, gainXp, inHouse, reachable, settle, solidAt, upgrade, xpFor, WARDENS } from '../src/index.ts'
 import type { ClassId, Profile, World } from '../src/index.ts'
 
 const run = (w: World, secs: number, inp = noInput()) => { for (let t = 0; t < secs * 60; t++) step(w, { a: inp }, 1 / 60) }
@@ -12,6 +13,40 @@ test('every floor is fully connected', () => {
     assert.ok(d[Math.floor(m.exit[1]) * m.w + Math.floor(m.exit[0])]! > 5, `exit seed ${s}`)
     for (const e of w.enemies) assert.ok(d[Math.floor(e.y) * m.w + Math.floor(e.x)]! >= 0, `enemy seed ${s}`)
   }
+})
+test('every biome lays out whole floors: nothing walkable is cut off, holes never block sight, corridors stay clear', () => {
+  for (let s = 0; s < 210; s++) {
+    const m = makeWorld(1 + s % 21, 31 + s * 6151, [makePlayer('a', newProfile('bulwark', 'T'))]).map, d = flow(m, Math.floor(m.start[0]), Math.floor(m.start[1]), 9999), B = biomeOf(1 + s % 21), known = new Set([...B.stands, ...B.litter, ...GRAND, 'mark', 'beam', 'stairs', 'npc'])
+    for (let i = 0; i < d.length; i++) {
+      if (!m.solid[i]) assert.ok(d[i]! >= 0, `${B.id}: floor cut off, seed ${s}`)
+      if (m.ground[i] === GROUND.pit) assert.equal(m.solid[i], 2, `${B.id}: a hole must be a low obstacle`)
+      if (m.ground[i] === GROUND.path) assert.equal(m.solid[i], 0, `${B.id}: something stands in a corridor`)
+    }
+    for (const p of m.props) assert.ok(known.has(p.kind), `${B.id}: ${p.kind}`)
+  }
+})
+test('every boss has a hall worth fighting in: wide, open in the middle, far from the start, with one way in', () => {
+  for (let s = 0; s < 210; s++) {
+    const m = makeWorld(1 + s % 21, 77 + s * 4801, [makePlayer('a', newProfile('bulwark', 'T'))]).map, h = m.hall!, d = flow(m, Math.floor(m.start[0]), Math.floor(m.start[1]), 9999), id = `floor ${1 + s % 21} seed ${s}`, on = (x: number, y: number) => m.solid[y * m.w + x]!
+    assert.ok(h.w >= 21 && h.w <= 24 && h.h >= 15 && h.h <= 17, id)
+    let open = 0; for (let y = h.y; y < h.y + h.h; y++) for (let x = h.x; x < h.x + h.w; x++) { if (!on(x, y)) open++; else assert.ok(Math.min(x - h.x, h.x + h.w - 1 - x, y - h.y, h.y + h.h - 1 - y) < 5 && m.ground[y * m.w + x] !== GROUND.pit, id); if (on(x, y) && x > h.x + 6 && x < h.x + h.w - 7) assert.ok(y < h.y + 2 || y > h.y + h.h - 3, id) }
+    assert.ok(open > h.w * h.h * .8, `${id} ${open / h.w / h.h}`)
+    let doors = 0, was = false; const ring: [number, number][] = []; for (let x = h.x - 1; x <= h.x + h.w; x++) ring.push([x, h.y - 1]); for (let y = h.y; y <= h.y + h.h; y++) ring.push([h.x + h.w, y]); for (let x = h.x + h.w - 1; x >= h.x - 1; x--) ring.push([x, h.y + h.h]); for (let y = h.y + h.h - 1; y >= h.y; y--) ring.push([h.x - 1, y])
+    for (const [x, y] of ring) { const o = !on(x, y); if (o && !was) doors++; was = o } assert.equal(doors, 1, id)
+    const all = [...d].filter(n => n >= 0).sort((a, b) => a - b); assert.ok(d[Math.floor(m.exit[1]) * m.w + Math.floor(m.exit[0])]! > all[Math.floor(all.length * .5)]!, `${id}: too near`)
+  }
+})
+test('every kind of thing a floor can hold has art', () => {
+  // the art needs a canvas, so this only checks that each kind is drawn somewhere
+  const art = ['props', 'places'].map(f => readFileSync(new URL(`../../client/src/${f}.ts`, import.meta.url), 'utf8')).join('')
+  for (const k of new Set([...BIOMES.flatMap(b => [...b.stands, ...b.litter]), ...GRAND])) assert.ok(art.includes(`case '${k}'`), k)
+})
+test('every weapon has a picture: its own, or one it borrows however far along', () => {
+  // the gear screen stopped opening for anyone holding one of the fifty items that look like another, and two borrow from a borrower
+  const shapes = readFileSync(new URL('../../client/src/portrait.ts', import.meta.url), 'utf8').split('\n').find(l => l.startsWith('const SPAN'))!
+  for (const b of BASES) { const s = shapeOf(b.name); assert.ok(!BASES.find(q => q.name === s)!.like, b.name); assert.equal(BASES.find(q => q.name === s)!.slot, b.slot, b.name); if (b.slot === 'weapon') assert.ok(shapes.includes(`'${s}':`) || new RegExp(`[{,] ${s}:`).test(shapes), `${b.name} looks like ${s}, which has no shape`) }
+  assert.equal(shapeOf('Storm Chips'), 'Weighted Purse'); assert.equal(shapeOf('Frostfern Wand'), 'Crooked Staff')
+  assert.ok(/shapeOf\(named\)/.test(readFileSync(new URL('../../client/src/portrait.ts', import.meta.url), 'utf8')), 'and the icon looks it up itself, whoever asks')
 })
 test('every townsperson and the shaft can be walked to', () => {
   const m = makeCity(), d = flow(m, Math.floor(m.start[0]), Math.floor(m.start[1]), 9999)
@@ -132,8 +167,8 @@ test('deeper enemies outgrow their level, and packs wake together', () => {
   w.enemies = []; const e = spawn(w, 'rustling', pl.x + 1, pl.y, 1, false), o = spawn(w, 'rustling', pl.x + 1, pl.y, 1, false); e.stun = 0; o.x = pl.x + 1.4; step(w, {}, 1 / 60); assert.ok(e.state !== 'idle' && o.state !== 'idle')
 })
 test('no creature or boss is shared between dungeons, and floors only hold their own', () => {
-  const all = [...ROSTER.flat(), ...MASTER]; assert.equal(new Set(all).size, all.length); assert.equal(all.length, Object.values(ENEMIES).filter(e => !e.wild).length)
-  for (let d = 1; d <= 12; d++) for (let s = 1; s < 12; s++) { const w = makeWorld(d, s * 91, [makePlayer('a', newProfile('bulwark', 'T'))]), own = [...ROSTER[dungeonOf(d)]!, MASTER[dungeonOf(d)]!]; for (const e of w.enemies) assert.ok(own.includes(e.kind), `${e.kind} on ${d}`); assert.equal(w.enemies.some(e => ENEMIES[e.kind].boss), d % 3 === 0) }
+  const all = [...ROSTER.flat(), ...WARDENS]; assert.equal(new Set(all).size, all.length); assert.equal(all.length, Object.values(ENEMIES).filter(e => !e.wild).length)
+  for (let d = 1; d <= 15; d++) for (let s = 1; s < 12; s++) { const w = makeWorld(d, s * 91, [makePlayer('a', newProfile('bulwark', 'T'))]), own = [...ROSTER[dungeonOf(d)]!, WARDENS[d - 1]!]; assert.ok(biomeOf(d).folk.some(k => ENEMIES[k].swarm) && biomeOf(d).folk.every(k => ENEMIES[k].minDepth <= d)); for (const e of w.enemies) assert.ok(own.includes(e.kind), `${e.kind} on ${d}`); assert.equal(w.enemies.filter(e => ENEMIES[e.kind].boss).length, 1) }
 })
 test('Wickpriest: the wick burns down, gutters, and relights', () => {
   const { w, pl } = arena('wickpriest'), e = dummy(w, 2), i = press(0); run(w, 3, i); assert.ok(pl.wick < .3 && pl.wick > 0); run(w, 1, i); assert.ok(pl.gutter > 0)

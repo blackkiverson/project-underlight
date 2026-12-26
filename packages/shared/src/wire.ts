@@ -3,7 +3,7 @@
 import type { Item, Profile } from './profile.ts'
 import type { Bank } from './bank.ts'
 import { newProfile } from './profile.ts'
-import type { Drop, Enemy, GameEvent, Hazard, Input, Player, Shot, World, Zone, Burst, Hex } from './sim.ts'
+import type { Fallen, Thrall, Drop, Enemy, GameEvent, Hazard, Input, Player, Shot, World, Zone, Burst, Hex } from './sim.ts'
 
 export const TICK = 1000 / 60, SNAP = 3, NET_PORT = 5210
 type Obj = Record<string, unknown>
@@ -11,20 +11,21 @@ type Obj = Record<string, unknown>
 // ---- inputs: six numbers each
 export type Packed = [number, number, number, number, number, number]
 const r2 = (v: number) => Math.round(v * 100) / 100
-export const packInput = (i: Input): Packed => [r2(i.mx), r2(i.my), r2(i.ax), r2(i.ay), i.use.reduce((n, u, k) => n | (u ? 1 << k : 0), 0) | (i.dodge ? 16 : 0) | (i.block ? 32 : 0) | (i.interact ? 64 : 0), i.take]
+export const packInput = (i: Input): Packed => [r2(i.mx), r2(i.my), r2(i.ax), r2(i.ay), i.use.reduce((n, u, k) => n | (u ? 1 << k : 0), 0) | (i.dodge ? 16 : 0) | (i.block ? 32 : 0) | (i.interact ? 64 : 0) | (i.relics[0] ? 128 : 0) | (i.relics[1] ? 256 : 0) | (i.sip ? 512 : 0), i.take]
 /** Read one input, trusting nothing about it. */
 export function openInput(v: unknown): Input {
-  const a = Array.isArray(v) ? v : [], n = (k: number, most: number) => (typeof a[k] === 'number' && Number.isFinite(a[k]) ? Math.max(-most, Math.min(most, a[k] as number)) : 0), b = n(4, 127) | 0
-  return { mx: n(0, 1), my: n(1, 1), ax: n(2, 60), ay: n(3, 60), use: [!!(b & 1), !!(b & 2), !!(b & 4), !!(b & 8)], dodge: !!(b & 16), block: !!(b & 32), interact: !!(b & 64), recall: false, take: Math.max(0, n(5, 1e9) | 0) }
+  const a = Array.isArray(v) ? v : [], n = (k: number, most: number) => (typeof a[k] === 'number' && Number.isFinite(a[k]) ? Math.max(-most, Math.min(most, a[k] as number)) : 0), b = n(4, 1023) | 0
+  return { mx: n(0, 1), my: n(1, 1), ax: n(2, 60), ay: n(3, 60), use: [!!(b & 1), !!(b & 2), !!(b & 4), !!(b & 8)], relics: [!!(b & 128), !!(b & 256)], sip: !!(b & 512), dodge: !!(b & 16), block: !!(b & 32), interact: !!(b & 64), recall: false, take: Math.max(0, n(5, 1e9) | 0) }
 }
 
 // ---- things in the world: what never changes about one, and what does
 export const THINGS = {
   enemies: { still: ['kind', 'level', 'overdue', 'maxHp', 'r', 'title', 'minion'], live: ['x', 'y', 'hp', 'state', 't', 'wind', 'atk', 'dx', 'dy', 'flash', 'stun', 'slow', 'moving', 'warned', 'hunting', 'reach', 'hexes'] },
   shots: { still: ['look', 'returns', 'r', 'element', 'mine', 'owner', 'overdue'], live: ['x', 'y', 'vx', 'vy', 'life'] },
-  zones: { still: ['r', 'max', 'owner', 'element', 'style', 'follow', 'heal', 'slow'], live: ['x', 'y', 'life'] },
+  zones: { still: ['max', 'owner', 'element', 'style', 'follow', 'heal', 'slow'], live: ['x', 'y', 'life', 'r'] },
   bursts: { still: ['style', 'total', 'sx', 'sy', 'r', 'element', 'owner'], live: ['x', 'y', 't'] },
   hazards: { still: ['x', 'y', 'r', 'wait', 'once', 'element', 'overdue', 'from', 'shards', 'style'], live: ['delay', 'life'] },
+  thralls: { still: ['look', 'owner', 'element', 'max'], live: ['x', 'y', 'dx', 'dy', 'life', 'act'] },
   drops: { still: ['gold', 'item'], live: ['x', 'y'] }
 } as const
 export type ThingKind = keyof typeof THINGS
@@ -32,7 +33,7 @@ export const KINDS = Object.keys(THINGS) as ThingKind[]
 /** The fields of a thing the picture needs but the wire leaves out. */
 const BLANK: { [K in ThingKind]: () => Obj } = {
   enemies: () => ({ dmg: 0, speed: 0, pulse: 0, loot: 0, cd: 0, hit: new Set() }), shots: () => ({ hits: new Set(), dmg: 0, power: 0, gamble: 1, level: 0 }), zones: () => ({ next: 0, rate: 1, power: 0 }),
-  bursts: () => ({ power: 0 }), hazards: () => ({ next: 0, dmg: 0, level: 0, name: '' }), drops: () => ({ t: 1 })
+  bursts: () => ({ power: 0 }), thralls: () => ({ next: 0, power: 0 }), hazards: () => ({ next: 0, dmg: 0, level: 0, name: '' }), drops: () => ({ t: 1 })
 }
 const value = (o: Obj, k: string): unknown => {
   const v = o[k]
@@ -48,8 +49,8 @@ export const openThing = (kind: ThingKind, id: number, still: unknown[]): Obj =>
 export const openLive = (kind: ThingKind, live: unknown[]): Obj => Object.fromEntries(THINGS[kind].live.map((k, i) => [k, open(kind, k, live[i])]))
 
 // ---- players
-const MINE = ['x', 'y', 'fx', 'fy', 'hp', 'focus', 'cds', 'buffs', 'swing', 'swingSkill', 'swingMax', 'act', 'aim', 'barrier', 'barrierT', 'combo', 'comboT', 'channel', 'pulse', 'blood', 'drain', 'beam', 'wick', 'gutter', 'moving', 'dash', 'dvx', 'dvy', 'dashSkill', 'iframes', 'dodgeCd', 'hurt', 'dead', 'purse', 'burden', 'spared', 'snared', 'stam', 'stamWait', 'guardDown', 'block', 'blockT', 'lowered', 'air', 'blitz', 'pack', 'sack', 'dig'] as const
-const THEIRS = ['x', 'y', 'fx', 'fy', 'hp', 'buffs', 'swing', 'swingMax', 'act', 'barrier', 'channel', 'blood', 'drain', 'beam', 'wick', 'gutter', 'moving', 'dash', 'dvx', 'dvy', 'dashSkill', 'hurt', 'dead', 'block', 'blockT', 'stam', 'guardDown', 'air', 'dig'] as const
+const MINE = ['x', 'y', 'fx', 'fy', 'hp', 'focus', 'cds', 'buffs', 'swing', 'swingSkill', 'swingMax', 'act', 'aim', 'barrier', 'barrierT', 'combo', 'comboT', 'channel', 'pulse', 'blood', 'drain', 'beam', 'wick', 'gutter', 'moving', 'dash', 'dvx', 'dvy', 'dashSkill', 'iframes', 'dodgeCd', 'hurt', 'dead', 'down', 'lift', 'purse', 'burden', 'spared', 'snared', 'stam', 'stamWait', 'guardDown', 'block', 'blockT', 'lowered', 'air', 'blitz', 'pack', 'sack', 'dig', 'fit', 'braced', 'sipCd', 'heat', 'team'] as const
+const THEIRS = ['x', 'y', 'fx', 'fy', 'hp', 'buffs', 'swing', 'swingMax', 'act', 'barrier', 'channel', 'blood', 'drain', 'beam', 'wick', 'gutter', 'moving', 'dash', 'dvx', 'dvy', 'dashSkill', 'hurt', 'dead', 'down', 'lift', 'block', 'blockT', 'stam', 'guardDown', 'air', 'dig', 'heat', 'team'] as const
 export type Person = Partial<Pick<Player, typeof MINE[number]>>
 /** What others may know about you: how you look and how strong you are, not what you own. */
 export const publicly = (p: Profile) => ({ name: p.name, cls: p.cls, level: p.level, gear: p.gear })
@@ -58,9 +59,14 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000
 
 // ---- messages
 export type Things = Partial<Record<ThingKind, unknown[][]>>
-export type Up = { k: 'join'; code: string; depth: number; /** Open the Reach, not a floor. */ wild?: boolean; p: unknown; token?: string; /** Play a saved character instead of a copy. */ session?: string; char?: string } | { k: 'acct'; do: 'create' | 'enter' | 'recover' | 'again' | 'leave' | 'born' | 'forget' | 'erase'; name?: string; pass?: string; recovery?: string; session?: string; cls?: string; char?: string } | { k: 'i'; f: number; n: number; i: Packed[]; /** The moment of the server's clock that was on the screen, in ticks. */ v?: number } | { k: 'act'; a: unknown } | { k: 'rise' } | { k: 'ping'; c: number } | { k: 'bye' }
-export interface Snapshot { k: 's'; /** Server tick. */ n: number; /** Your last input it includes. */ a: number; left: number; debtor: World['debtor']; /** Digging sites that changed: which, and how much is left. */ lodes?: [number, number][]; me?: Person; they?: Record<string, Person>; now?: Things; gone?: Partial<Record<ThingKind, number[]>>; ev?: GameEvent[] }
-export type Down = Snapshot | { k: 'w'; you: string; token: string; code: string } | { k: 'f'; f: number; depth: number; seed: number; sum: number; wild: boolean } | { k: 'p'; id: string; p: Partial<Profile>; /** Yours: sent with the most life you can have. */ mine: boolean; maxHp: number } | { k: 'l'; id: string } | { k: 't'; /** Yours alone: the shop's shelf and your strongbox. */ shelf: Item[] | null; bank: Bank | null } | { k: 'pong'; c: number } | { k: 'e'; why: string } | { k: 'acct'; name: string; session?: string; /** Shown once. */ recovery?: string; chars: { id: string; p: Profile }[] }
+export type Up = LobbyAsk | /** Somebody is at the controls, even if the character is standing still. */ { k: 'here' } | { k: 'join'; code: string; depth: number; /** Open the Reach, not a floor. */ wild?: boolean; /** Walk into the Reach that everyone shares, alone. Needs a saved character. */ open?: boolean; p: unknown; token?: string; /** Play a saved character instead of a copy. */ session?: string; char?: string } | { k: 'acct'; do: 'create' | 'enter' | 'recover' | 'again' | 'leave' | 'born' | 'forget' | 'erase'; name?: string; pass?: string; recovery?: string; session?: string; cls?: string; char?: string } | { k: 'i'; f: number; n: number; i: Packed[]; /** The moment of the server's clock that was on the screen, in ticks. */ v?: number } | { k: 'act'; a: unknown } | { k: 'rise' } | { k: 'ping'; c: number } | { k: 'bye' }
+/** Someone standing in the waiting room. */
+export interface LobbyMember { id: string; ready: boolean; /** Away on a trip. */ out: boolean; lead: boolean; look: ReturnType<typeof publicly>; deepest: number }
+export type LobbyNews = { k: 'lobby'; code: string; you: string; where: 'town' | 'floor' | 'reach'; depth: number; /** Deepest floor the leader may choose. */ top: number; members: LobbyMember[]; /** Who has just dropped in. */ drop?: string } | { k: 'emote'; id: string; n: number }
+/** What the waiting room can be asked for. `open` with no code starts one; with a code joins one. `go` is the leader's; everyone then gets `w` and `f` as when joining a room. */
+export type LobbyAsk = { k: 'lobby' } & ({ do: 'open'; code: string; session: string; char: string } | { do: 'ready'; on: boolean } | { do: 'pick'; where: 'town' | 'floor' | 'reach'; depth: number } | { do: 'emote'; n: number } | { do: 'go' } | { do: 'leave' })
+export interface Snapshot { k: 's'; /** Server tick. */ n: number; /** Your last input it includes. */ a: number; left: number; debtor: World['debtor']; /** Digging sites that changed: which, and how much is left. */ lodes?: [number, number][]; /** The fight for the way down, when it changes. */ hold?: World['hold']; me?: Person; they?: Record<string, Person>; now?: Things; gone?: Partial<Record<ThingKind, number[]>>; ev?: GameEvent[] }
+export type Down = Snapshot | LobbyNews | /** Nobody has touched the controls for a long time: seconds until you are taken out, or 0 once you are back. */ { k: 'afk'; left: number } | /** You have been taken out, and why. */ { k: 'out'; why: string } | { k: 'w'; you: string; token: string; code: string } | { k: 'f'; f: number; depth: number; seed: number; sum: number; wild: boolean; /** Strangers share it. */ open?: boolean } | { k: 'p'; id: string; p: Partial<Profile>; /** Yours: sent with the most life you can have. */ mine: boolean; maxHp: number } | { k: 'l'; id: string } | { k: 't'; /** Yours alone: the shop's shelf and your strongbox. */ shelf: Item[] | null; bank: Bank | null } | { k: 'pong'; c: number } | { k: 'e'; why: string } | { k: 'acct'; name: string; session?: string; /** Shown once. */ recovery?: string; chars: { id: string; p: Profile }[] }
 
 /** A number both ends can compare, to be sure they built the same floor. */
 export const floorSum = (w: World) => { let n = 7; for (const v of w.map.solid) n = (n * 31 + v) | 0; for (const p of w.map.props) n = (n * 31 + Math.round(p.x * 8) + Math.round(p.y * 8)) | 0; return n }
@@ -81,19 +87,20 @@ export class Teller {
   private person(pl: Player, mine: boolean): Person | undefined {
     const out: Obj = {}, q = mine ? r3 : r2; let any = false
     for (const k of mine ? MINE : THEIRS) {
-      const raw = pl[k as 'x'] as unknown, v = k === 'lowered' ? Math.min(9, r2(raw as number)) : k === 'blockT' ? Math.min(3, r2(raw as number)) : typeof raw === 'number' ? q(raw) : k === 'cds' ? (raw as number[]).map(r3) : k === 'dig' ? raw && { ...(raw as object), t: r2((raw as { t: number }).t) } : raw
+      const raw = pl[k as 'x'] as unknown, v = k === 'lowered' ? Math.min(9, r2(raw as number)) : k === 'blockT' ? Math.min(3, r2(raw as number)) : typeof raw === 'number' ? q(raw) : k === 'cds' ? (raw as number[]).map(r3) : k === 'down' ? raw && { ...(raw as Fallen), t: Math.round((raw as Fallen).t * 10) / 10, got: r2((raw as Fallen).got) } : k === 'dig' ? raw && { ...(raw as object), t: r2((raw as { t: number }).t) } : raw
       if (this.news(`w.${pl.id}.${k}`, v)) { out[k] = v; any = true }
     }
     return any ? out as Person : undefined
   }
-  world(w: World, me: Player): Pick<Snapshot, 'me' | 'they' | 'now' | 'gone' | 'lodes'> {
-    const out: Pick<Snapshot, 'me' | 'they' | 'now' | 'gone' | 'lodes'> = {}, mine = this.person(me, true); if (mine) out.me = mine
+  world(w: World, me: Player): Pick<Snapshot, 'me' | 'they' | 'now' | 'gone' | 'lodes' | 'hold'> {
+    const out: Pick<Snapshot, 'me' | 'they' | 'now' | 'gone' | 'lodes' | 'hold'> = {}, mine = this.person(me, true); if (mine) out.me = mine
     for (const pl of Object.values(w.players)) if (pl !== me) { const q = this.person(pl, false); if (q) (out.they ??= {})[pl.id] = q }
+    if (w.hold && this.news('hold', w.hold)) out.hold = w.hold
     for (const o of w.lodes) if (this.news(`o.${o.id}`, o.left)) (out.lodes ??= []).push([o.id, o.left])
     for (const kind of KINDS) {
       let known = this.seen.get(kind); if (!known) this.seen.set(kind, known = new Set())
       const here = new Set<number>(), { still, live } = THINGS[kind]
-      for (const o of w[kind] as (Enemy | Shot | Zone | Burst | Hazard | Drop)[]) {
+      for (const o of w[kind] as (Enemy | Shot | Thrall | Zone | Burst | Hazard | Drop)[]) {
         if (kind === 'drops' && (o as Drop).who && (o as Drop).who !== me.id) continue
         const id = idOf(o), had = known.has(id), always = kind === 'enemies' && ((o as Enemy).warned || !!(o as Enemy).title)
         if (!always && Math.hypot(o.x - me.x, o.y - me.y) > (had ? LOSE : SEE)) continue

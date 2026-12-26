@@ -1,7 +1,8 @@
 // Playing on a server. Your own character moves at once and is corrected when the server disagrees;
 // everyone and everything else is shown a moment late, so it can move smoothly between updates.
-import { arrive, CLASSES, ownTown, floorSum, foreseen, KINDS, makePlayer, makeWorld, NET_PORT, newProfile, openInput, sight, openLive, openThing, packInput, refresh, step, stranger, TICK } from '@underlight/shared'
-import type { Act, Down, GameEvent, Input, Packed, Person, Player, Profile, Snapshot, ThingKind, Up, World } from '@underlight/shared'
+import type { Hall } from './lobby.ts'
+import { skillAt, arrive, CLASSES, ownTown, floorSum, foreseen, KINDS, makePlayer, makeWorld, NET_PORT, newProfile, openInput, sight, openLive, openThing, packInput, refresh, step, stranger, TICK } from '@underlight/shared'
+import type { Act, Down, GameEvent, Input, LobbyAsk, Packed, Person, Player, Profile, Snapshot, ThingKind, Up, World } from '@underlight/shared'
 
 /** A pretend distance to the server, there and back, in milliseconds. */
 export interface Lag { name: string; rtt: number; jitter: number; /** Chance of a message being held up. */ stall: number }
@@ -18,7 +19,7 @@ type Live = Record<string, unknown> & { x?: number; y?: number }
 interface Track { o: Record<string, unknown>; q: { t: number; v: Live }[]; end: number; /** Your own shots and throws: how far ahead of the server's news to show them, in seconds. */ lead?: number; from?: number }
 /** Something of yours shown before the server has confirmed it. */
 interface Early { kind: 'shots' | 'bursts'; o: Live & Record<string, unknown>; born: number; done: boolean }
-const DT = 1 / 60, FALLING = new Set(['t', 'life', 'delay']), SERVERS = ['hp', 'barrier', 'blood', 'drain', 'sack', 'dig'] as const
+const DT = 1 / 60, FALLING = new Set(['t', 'life', 'delay']), SERVERS = ['hp', 'barrier', 'blood', 'drain', 'sack', 'dig', 'lift'] as const
 const lerp = (a: number, b: number, u: number) => a + (b - a) * u
 /** One thing at one moment, between the two reports either side of it. */
 function between(a: Live, b: Live, u: number): Live {
@@ -30,7 +31,7 @@ function between(a: Live, b: Live, u: number): Live {
 
 export class Net {
   /** A saved character: what happens is kept. */ kept = false; id = ''; code = ''; me!: Player; world!: World; rtt = 0; delay = 100; people = 1; /** Bytes in the last second. */ rate = 0; /** Times your position had to be corrected by more than a step. */ fixes = 0; away = false
-  onFloor: (w: World) => void = () => {}; onEnd: (why: string) => void = () => {}; onProfile: () => void = () => {}
+  onFloor: (w: World) => void = () => {}; onEnd: (why: string) => void = () => {}; onProfile: () => void = () => {}; /** Seconds until you are taken out for being away, or 0. */ onAway: (left: number) => void = () => {}; onOut: (why: string) => void = () => {}
   private ws: WebSocket | null = null; private token = ''; private lag: Lag; private url: string; private done = false; private left = 0; private floor = 0
   private ghost!: World; private seq = 0; private pending: { n: number; i: Input }[] = []; private out: Packed[] = []; private base: Person = {}
   private things = new Map<string, Track>(); private others = new Map<string, Track & { pl: Player; ox?: number; oy?: number }>(); private events: { t: number; e: GameEvent }[] = []
@@ -38,12 +39,30 @@ export class Net {
   constructor(lag: Lag, url: string = SERVER ?? `ws://localhost:${NET_PORT}`) { this.lag = lag; this.url = url }
 
   /** Open a room, or join one. Resolves to an error in plain words, or null once you are in. */
-  join(p: Profile, code: string, depth: number, wild = false, saved?: { session: string; char: string }): Promise<string | null> {
+  join(p: Profile, code: string, depth: number, wild = false, saved?: { session: string; char: string }, /** Into the Reach that everyone shares. */ open = false): Promise<string | null> {
     return new Promise(ok => {
       let settled = false; const end = (why: string | null) => { if (!settled) { settled = true; ok(why); if (why) this.close() } }
-      this.connect(() => this.send({ k: 'join', code, depth, wild, p: saved ? null : p, ...saved }), m => { if (m.k === 'e') end(m.why); if (m.k === 'f') end(null) }, () => end(SERVER ? 'The game server did not answer. It may be waking up, so try again in a moment.' : 'The game server is not running. Start it with "npm run online" in the project folder.'))
+      this.connect(() => this.send({ k: 'join', code, depth, wild, p: saved ? null : p, ...(open && { open }), ...saved }), m => { if (m.k === 'e') end(m.why); if (m.k === 'f') end(null) }, () => end(SERVER ? 'The game server did not answer. It may be waking up, so try again in a moment.' : 'The game server is not running. Start it with "npm run online" in the project folder.'))
     })
   }
+  /** The waiting room this connection stands in, before and between trips. */ hall: Hall | null = null; private seatOf = { session: '', char: '' }; private strayed = false
+  /** Open a waiting room, or join one with its code. Trips start and end on this same connection. */
+  lobby(code: string, saved: { session: string; char: string }): Promise<string | null> {
+    this.seatOf = saved; const ask = (m: LobbyAsk) => this.send(m)
+    const h: Hall = this.hall = { room: null, hear: () => {}, ready: on => ask({ k: 'lobby', do: 'ready', on }), pick: (where, depth) => ask({ k: 'lobby', do: 'pick', where, depth }), emote: n => ask({ k: 'lobby', do: 'emote', n }), go: () => ask({ k: 'lobby', do: 'go' }), leave: () => { ask({ k: 'lobby', do: 'leave' }); this.close() } }
+    return new Promise(ok => {
+      let settled = false; const end = (why: string | null) => { if (settled) return false; settled = true; ok(why); if (why) this.close(); return true }
+      this.connect(() => ask({ k: 'lobby', do: 'open', code, ...saved }), m => { if (m.k === 'lobby') end(null); if (m.k === 'e' && !this.id && !end(m.why)) { if (h.room) h.hear({ why: m.why }); else { this.close(); h.hear({ over: m.why }) } } }, () => { if (!end('The game server did not answer. It may be waking up, so try again in a moment.')) { this.close(); h.hear({ over: 'The connection to the waiting room was lost.' }) } })
+    })
+  }
+  /** Can a trip end back in the waiting room? */ get waits() { return !!this.hall && !this.done }
+  /** Leave the trip, not the party. */
+  back() {
+    this.send({ k: 'bye' }); this.id = this.token = ''; this.told = this.away = false; this.left = 0; this.me = undefined as never; this.world = undefined as never; this.hall!.room = null
+    // a line that dropped and came back is a stranger to the waiting room, so ask to be let in again
+    if (this.strayed) { this.strayed = false; const code = this.party; setTimeout(() => this.send({ k: 'lobby', do: 'open', code, ...this.seatOf }), 900) }
+  }
+  private party = ''
   private connect(hello: () => void, watch: (m: Down) => void, fail: () => void) {
     const ws = this.ws = new WebSocket(this.url); this.lastIn = this.lastOut = 0
     ws.onopen = hello; ws.onerror = () => { /* close follows */ }
@@ -60,23 +79,30 @@ export class Net {
   /** The connection dropped. Your character stays where it stood; keep trying to get back to it. */
   private lost() {
     this.away = true; this.left ||= performance.now(); if (performance.now() - this.left > 19_000) { this.close(); this.onEnd('The connection to the server was lost.'); return }
-    setTimeout(() => { if (!this.done) this.connect(() => this.send({ k: 'join', code: this.code, depth: 1, p: null, token: this.token }), m => { if (m.k === 'e') { this.close(); this.onEnd(m.why) } }, () => {}) }, 700)
+    this.strayed = !!this.hall; setTimeout(() => { if (!this.done) this.connect(() => this.send({ k: 'join', code: this.code, depth: 1, p: null, token: this.token }), m => { if (m.k === 'e') { this.close(); this.onEnd(m.why) } }, () => {}) }, 700)
   }
+  /** Tell the server somebody is at the controls: at once if it is about to give up on you, otherwise now and then. */
+  here() { const now = performance.now(); if (this.warned || now - this.toldHere > 60_000) { this.warned = false; this.toldHere = now; this.send({ k: 'here' }) } }
+  private warned = false; private toldHere = 0
   close() { if (this.done) return; if (this.ws?.readyState === WebSocket.OPEN) this.ws.send('{"k":"bye"}'); this.done = true; clearInterval(this.timer); this.ws?.close() }
   /** For checks: cut the line without saying goodbye. */ cut() { this.ws?.close() }
 
   private hear(m: Down) {
+    if (m.k === 'lobby') { const h = this.hall; if (!h) return; this.party = m.code; h.room = { code: m.code, where: m.where, depth: m.depth, top: m.top, came: m.drop, mates: m.members.map(q => ({ id: q.id, ...q.look, ready: q.ready, out: q.out, lead: q.lead, you: q.id === m.you, deepest: q.deepest })) }; if (!this.id) h.hear({ room: h.room }); return }
+    if (m.k === 'emote') { if (!this.id) this.hall?.hear({ say: [m.id, m.n] }); return }
+    if (this.hall && !this.id && m.k !== 'w' && m.k !== 'pong') return // the tail of a trip already left
     if (m.k === 'w') { this.away = false; this.left = 0; this.id = m.you; this.token = m.token; this.code = m.code; if (!this.me) this.me = makePlayer(m.you, newProfile('bulwark', '')) }
     else if (m.k === 'f') {
       this.floor = m.f; this.things.clear(); this.others.clear(); this.early = []; this.falls = []; this.fell = []; this.felt.clear(); this.pending = []; this.out = []; this.offsets = []; this.newest = 0; this.ox = this.oy = 0; this.base = {}; this.told = false
       const same = this.world && this.world.seed === m.seed && this.world.depth === m.depth && !!this.world.wild === m.wild
-      if (!same) { this.world = makeWorld(m.depth, m.seed, [], m.wild); this.world.shared = true; if (floorSum(this.world) !== m.sum) { this.close(); this.onEnd('This game is a different version from the server. Refresh the page.'); return } }
-      this.world.enemies = []; this.world.players = {}; this.ghost = { ...this.world, players: {}, enemies: [], shots: [], zones: [], bursts: [], waves: [], hazards: [], drops: [], events: [], debtor: null, lodes: [], camps: [] }
+      if (!same) { this.world = makeWorld(m.depth, m.seed, [], m.wild); this.world.shared = true; if (m.open) this.world.open = true; if (floorSum(this.world) !== m.sum) { this.close(); this.onEnd('This game is a different version from the server. Refresh the page.'); return } }
+      this.world.enemies = []; this.world.players = {}; delete this.world.sky; this.ghost = { ...this.world, players: {}, enemies: [], shots: [], zones: [], bursts: [], waves: [], thralls: [], hazards: [], drops: [], events: [], debtor: null, lodes: [], camps: [] }
       arrive(this.ghost, this.me)
     } else if (m.k === 'p') {
       if (m.mine) { Object.assign(this.me.p, m.p); refresh(this.me); this.me.s.maxHp = m.maxHp; if (!this.told) { this.told = true; if (!this.world.depth) ownTown(this.world.map, this.me.p.folk); this.onFloor(this.world) } this.onProfile() }
       else { const o = this.others.get(m.id); if (o) { Object.assign(o.pl.p, m.p); refresh(o.pl); o.pl.s.maxHp = m.maxHp } else { const pl = makePlayer(m.id, stranger(m.p as Parameters<typeof stranger>[0])); pl.s.maxHp = m.maxHp; this.others.set(m.id, { o: {}, q: [], end: Infinity, pl }) } }
     } else if (m.k === 't') { this.me.shelf = m.shelf; this.me.bank = m.bank; if (this.told) this.onProfile() } else if (m.k === 'l') this.others.delete(m.id)
+    else if (m.k === 'afk') { this.warned = m.left > 0; this.onAway(m.left) } else if (m.k === 'out') { this.close(); this.onEnd(''); this.onOut(m.why) }
     else if (m.k === 'pong') this.rtt = this.rtt ? lerp(this.rtt, performance.now() - m.c, .3) : performance.now() - m.c
     else if (m.k === 's') this.snapshot(m)
   }
@@ -91,7 +117,7 @@ export class Net {
       for (const id of m.gone?.[kind] ?? []) { const k = this.things.get(kind + id); if (k) k.end = t }
     }
     for (const [id, v] of Object.entries(m.they ?? {})) { const k = this.others.get(id); if (k) note(k, { ...k.q.at(-1)?.v, ...v } as Live) }
-    this.world.left = m.left; this.world.debtor = m.debtor; for (const [id, left] of m.lodes ?? []) { const o = this.world.lodes.find(q => q.id === id); if (o) o.left = left } this.people = this.others.size + 1
+    this.world.left = m.left; this.world.debtor = m.debtor; if (m.hold) this.world.hold = this.ghost.hold = m.hold; for (const [id, left] of m.lodes ?? []) { const o = this.world.lodes.find(q => q.id === id); if (o) o.left = left } this.people = this.others.size + 1
     for (const e of m.ev ?? []) this.events.push({ t: (e.t === 'boom' || e.t === 'fx' || e.t === 'beam' || e.t === 'rift') && e.by !== this.id ? t : 0, e })
     this.correct(m)
   }
@@ -107,7 +133,7 @@ export class Net {
   }
   /** Which creatures on this screen a swing of yours reaches. */
   private reach(e: Extract<GameEvent, { t: 'fx' }>) {
-    const i = Number(/\d/.exec(e.style ?? '')?.[0] ?? -1), sk = CLASSES[this.me.p.cls].skills[i]; if (!sk || sk.power <= 0) return
+    const i = Number(/\d/.exec(e.style ?? '')?.[0] ?? -1), sk = i < 0 ? undefined : skillAt(this.me.p, i); if (!sk || sk.power <= 0) return
     for (const q of this.world.enemies) {
       const dx = q.x - e.x, dy = q.y - e.y, d = Math.hypot(dx, dy); if (q.hp <= 0 || d > e.r + q.r || (sk.onlyHexed && !q.hexes.length)) continue
       if (e.kind === 'cone' && d > .6 && Math.acos(Math.min(1, Math.max(-1, (dx * e.ax + dy * e.ay) / d))) > e.arc / 2 + q.r / d) continue
@@ -141,7 +167,7 @@ export class Net {
     SERVERS.forEach((k, n) => { (me as unknown as Record<string, unknown>)[k] = keep[n] }); me.dead = false
     if (first) for (const kind of ['shots', 'bursts'] as const) for (const o of g[kind]) this.early.push({ kind, o: { id: -(++this.seen), ...o } as unknown as Early['o'], born: performance.now(), done: false })
     if (first) for (const b of g.bursts) this.falls.push({ at: performance.now() + b.t * 1000, b: { ...b } })
-    const ev = g.events; g.events = []; g.shots = []; g.zones = []; g.bursts = []; g.waves = []; return ev
+    const ev = g.events; g.events = []; g.shots = []; g.zones = []; g.bursts = []; g.thralls = []; g.waves = []; return ev
   }
   /** Send this moment's input, and act on it without waiting. */
   tick(i: Input) {
@@ -172,7 +198,7 @@ export class Net {
     }
     const lists = Object.fromEntries(KINDS.map(k => [k, [] as unknown[]])) as Record<ThingKind, unknown[]>
     for (const [key, k] of this.things) {
-      const kind = KINDS.find(z => key.startsWith(z))!, own = k.o.owner === this.id, v = show(k, own)
+      const kind = KINDS.find(z => key.startsWith(z))!, own = kind !== 'thralls' && k.o.owner === this.id, v = show(k, own)
       if (!v) { if (at >= k.end || own && k.end < Infinity) this.things.delete(key); continue }
       if (own && this.spent.has(k.o)) continue
       if (own && kind === 'shots' && (v.life as number) <= 0) continue

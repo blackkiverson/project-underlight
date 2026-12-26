@@ -1,11 +1,10 @@
-// The orbs, the carved frames and the skill pictures along the bottom of the screen.
+// The skill pictures, and the plates that titles are written on. The bar itself is in garden.ts.
 import { CLASSES, paysInBlood } from '@underlight/shared'
 import type { ClassId, Player, Skill } from '@underlight/shared'
-import { lookOf, starterLook } from './figures.ts'
-import { portrait } from './portrait.ts'
-import { hash, noise } from './scenery.ts'
+import { dressGarden } from './garden.ts'
+import { hash, noise } from './paint.ts'
 import { disc, make, outline, R, shade } from './sprites.ts'
-import type { Ctx, Sprite } from './sprites.ts'
+import type { Ctx } from './sprites.ts'
 
 const TAU = Math.PI * 2
 const line = (c: Ctx, x: number, y: number, x1: number, y1: number, w: number, col: string) => { const n = Math.max(1, Math.ceil(Math.hypot(x1 - x, y1 - y))); for (let i = 0; i <= n; i++) R(c, x + (x1 - x) * i / n - w / 2, y + (y1 - y) * i / n - w / 2, w, w, col) }
@@ -63,9 +62,10 @@ function palm(c: Ctx, x: number, y: number, a: string, b: string) { for (const [
 const EXTRA: Record<string, (c: Ctx) => void> = {
   block: c => { shield(c, 16, 15, 1.1) },
   dash: c => { for (const [i, col] of [[0, '#2f6f70'], [1, '#4fb0a4'], [2, '#dffff4']] as const) for (let j = -8; j <= 8; j++) R(c, 7 + i * 7 + (8 - Math.abs(j)) * .8, 16 + j, 4, 1, col) },
+  draught: c => { R(c, 13, 4, 6, 4, '#8a6a48'); R(c, 14, 8, 4, 5, '#cfe2ee'); disc(c, 16, 20, 9, 9, '#dff0ff'); disc(c, 16, 21, 7, 7, '#b8203f'); disc(c, 14, 19, 3, 3, '#ff8b9c'); R(c, 12, 15, 2, 2, '#ffffff') },
   gate: c => { disc(c, 16, 17, 9, 14, '#1d4b4f'); disc(c, 16, 17, 7, 12, '#4fc0ae'); disc(c, 16, 17, 4.5, 9, '#c8fff0'); arc(c, 16, 17, 13, 3.3, 6.1, 2, '#e0b45a', false) },
   gear: c => { shield(c, 11, 17, .8); line(c, 27, 5, 16, 27, 3, '#d5e0e4'); line(c, 14, 20, 24, 25, 2, '#e0b45a') },
-  web: c => { const p = [[16, 5], [27, 13], [23, 26], [9, 26], [5, 13]] as const; for (const [i, q] of p.entries()) { const n = p[(i + 1) % 5]!; line(c, q[0], q[1], n[0], n[1], 1, '#8f86b8'); line(c, 16, 17, q[0], q[1], 1, '#8f86b8') } for (const q of p) disc(c, q[0], q[1], 2.5, 2.5, '#f2c14e'); disc(c, 16, 17, 4, 4, '#7df0d2') },
+  tree: c => { line(c, 16, 28, 16, 15, 3, '#a8772e'); line(c, 15, 28, 15, 15, 1, '#e0b04e'); for (const [x, y, x1, y1] of [[16, 19, 8, 13], [16, 17, 24, 11], [16, 15, 16, 6], [8, 13, 5, 7], [24, 11, 27, 17]] as const) line(c, x, y, x1, y1, 2, '#a8772e'); for (const [x, y, k] of [[16, 5, 1], [5, 7, 0], [8, 14, 1], [24, 11, 1], [27, 18, 0]] as const) { disc(c, x, y, 3.6, 3.6, '#0a0910'); disc(c, x, y, 2.6, 2.6, k ? '#7df0d2' : '#4b5570'); if (k) R(c, x - 1, y - 1, 1, 1, '#ffffff') } },
   help: c => { R(c, 5, 7, 22, 19, '#3a2a1e'); R(c, 6, 8, 10, 16, '#efe0c4'); R(c, 16, 8, 10, 16, '#cdb98e'); for (let i = 0; i < 4; i++) { R(c, 8, 11 + i * 3, 6, 1, '#7a6248'); R(c, 18, 11 + i * 3, 6, 1, '#7a6248') } }
 }
 const urls = new Map<string, string>()
@@ -79,68 +79,6 @@ export const extraPic = (k: string, tint = '#5a6a88') => picture(k, tint, EXTRA[
 export const facts = (s: Skill, p: Player): string[] => [s.cost ? `${s.cost} ${paysInBlood(p) ? 'life' : 'focus'}` : '', s.chain ? `${s.chain.length} blows in a chain` : '', s.cd >= 1 ? `${s.cd} seconds to return` : '', s.kind === 'sky' ? `Lands after ${s.delay} seconds` : ''].filter(Boolean)
 
 // ---------------------------------------------------------------- carved frames
-const IRON = '#3d3a48', BRASS = '#b98a3a'
-/** Cut metal with a brass lip and riveted corners, sliced into nine by CSS. */
-function frame(): string {
-  return `url(${make(48, 48, c => {
-    for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) { const e = Math.min(x, y, 47 - x, 47 - y); if (e > 8) continue; const lit = x + y < 47, n = (hash(x, y, 3) - .5) * .16; R(c, x, y, 1, 1, e === 0 ? '#0a0910' : e === 1 ? shade(BRASS, lit ? .25 : -.35) : e === 2 ? shade(BRASS, lit ? -.15 : -.5) : e === 8 ? '#0a0910' : e === 7 ? shade(BRASS, lit ? -.45 : -.05) : shade(IRON, n + (lit ? .06 : -.2) + (e === 3 ? .12 : 0) - ((x + y) % 8 === 0 ? .3 : 0))) }
-    for (const [x, y] of [[7, 7], [40, 7], [7, 40], [40, 40]] as const) { disc(c, x, y, 7, 7, '#0a0910'); disc(c, x, y, 6, 6, shade(BRASS, -.35)); disc(c, x, y, 5, 5, BRASS); disc(c, x - 1, y - 1, 3, 3, '#f0cf82'); disc(c, x, y, 2, 2, '#5b2230'); R(c, x - 1, y - 1, 1, 1, '#ff8b9c') }
-  }).toDataURL()})`
-}
 /** A long title plate with pointed ends. */
 const plate = () => `url(${make(96, 24, c => { for (let y = 0; y < 24; y++) for (let x = 0; x < 96; x++) { const e = Math.min(x, 95 - x) - Math.abs(y - 11.5) * .8, v = Math.min(y, 23 - y); if (e < 0) continue; R(c, x, y, 1, 1, e < 1.2 || v < 1 ? '#0a0910' : e < 3 || v < 2 ? '#e6c06a' : v < 3 || e < 4.5 ? '#6b4c1e' : shade('#4a3719', .1 - Math.abs(y - 8) * .035 + (hash(x, y, 9) - .5) * .1)) } }).toDataURL()})`
-export function dressPage() { const s = document.documentElement.style; s.setProperty('--frame', frame()); s.setProperty('--plate', plate()) }
-
-// ---------------------------------------------------------------- the orbs
-export const OW = 150, OH = 124
-const OR = 37, CY = 78
-/** The figure from the gear screen, made small and cut from grey stone. */
-const STATUE = 108
-const stone = (s: Sprite): Sprite => { const k = STATUE / s.height, w = Math.round(s.width * k); return outline(make(w, STATUE, c => {
-  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(s, 0, 0, w, STATUE); const d = c.getImageData(0, 0, w, STATUE), a = d.data
-  for (let i = 0; i < a.length; i += 4) if (a[i + 3]! > 120) { const x = i / 4 % w, y = Math.floor(i / 4 / w), q = Math.pow((a[i]! * .35 + a[i + 1]! * .5 + a[i + 2]! * .15) / 255, 1.15) * 1.25 + (hash(x, y, 4) - .5) * .07 - y / STATUE * .1, l = Math.max(0, Math.min(1, Math.round(q * 9) / 9)), gold = a[i]! > a[i + 2]! * 1.7 && a[i]! > 150; a[i] = gold ? 70 + l * 170 : 22 + l * 172; a[i + 1] = gold ? 48 + l * 135 : 20 + l * 166; a[i + 2] = gold ? 26 + l * 60 : 34 + l * 166; a[i + 3] = 255 } else a[i + 3] = 0
-  c.putImageData(d, 0, 0)
-}), '#0a0910') }
-function setting(statue: Sprite, flipX: boolean): Sprite {
-  const X = flipX ? OW - 100 : 100
-  return make(OW, OH, c => {
-    // a stepped plinth
-    for (let y = 104; y < OH; y++) { const k = y - 104, w = 38 + Math.floor(k / 6) * 7; for (let x = -w; x <= w; x++) { const lit = k % 6 === 0; R(c, X + x, y, 1, 1, Math.abs(x) >= w - 1 ? '#0a0910' : shade(IRON, (lit ? .22 : -.12 - (k % 6) * .04) + (hash(x + 60, y, 6) - .5) * .13)) } }
-    // the ring that holds the glass
-    for (let y = -OR - 10; y <= OR + 10; y++) for (let x = -OR - 10; x <= OR + 10; x++) { const d = Math.hypot(x, y); if (d > OR + 7.5 || d < OR - .5) continue; const a = Math.atan2(y, x), e = d - OR, lit = -(x + y) / d * .22; R(c, X + x, CY + y, 1, 1, e > 6.5 || e < .5 ? '#0a0910' : e > 5.3 ? shade(BRASS, lit + .1) : e < 1.6 ? shade(BRASS, -lit) : shade(IRON, lit + (hash(x + 50, y + 50, 7) - .5) * .14 - (Math.abs(Math.sin(a * 14)) < .16 ? .38 : 0))) }
-    for (let i = 0; i < 8; i++) { const a = i * TAU / 8 + .39, x = X + Math.cos(a) * (OR + 3.6), y = CY + Math.sin(a) * (OR + 3.6); disc(c, x, y, 3.6, 3.6, '#0a0910'); disc(c, x, y, 2.6, 2.6, BRASS); R(c, x - 1, y - 1, 1, 1, '#ffe9b0') }
-    // the carrier, cut from stone, with an arm around the glass
-    const w = statue.width
-    c.imageSmoothingEnabled = false; c.save(); if (flipX) { c.translate(OW, 0); c.scale(-1, 1) } c.drawImage(statue, Math.round(34 - w / 2), OH - 6 - STATUE); c.restore()
-  })
-}
-export class Orbs {
-  left: HTMLCanvasElement; right: HTMLCanvasElement; private made = ''; private sets: Sprite[] = []; private life = 1; private focus = 1; private wait = 0
-  constructor(l: HTMLCanvasElement, r: HTMLCanvasElement) { this.left = l; this.right = r }
-  draw(p: Player, t: number) {
-    if (t - this.wait < 1 / 30 && t > this.wait) return; const dt = Math.min(.1, t - this.wait); this.wait = t
-    const look = lookOf(p.p)
-    if (this.made !== look.key) { this.made = look.key; this.sets = [setting(stone(portrait(look, 0)), false), setting(stone(portrait(starterLook('wickpriest'), 0)), true)] }
-    const ease = (a: number, b: number) => a + (b - a) * Math.min(1, dt * 9), blood = paysInBlood(p)
-    this.life = ease(this.life, Math.max(0, Math.min(1, p.hp / p.s.maxHp))); this.focus = ease(this.focus, blood ? Math.min(1, p.blood / 100) : Math.max(0, Math.min(1, p.focus / p.s.maxFocus)))
-    this.orb(this.left, this.sets[0]!, 100, this.life, t, this.life < .3 ? ['#ff6a5c', '#c21f2f', '#4a0a1c'] : ['#ff5a63', '#b01e33', '#3d0a1d'], Math.min(1, p.barrier / p.s.maxHp), this.life < .3 && !p.dead)
-    this.orb(this.right, this.sets[1]!, OW - 100, this.focus, t + 9, blood ? ['#ff8095', '#9c1838', '#33081a'] : ['#74c4ff', '#2458b8', '#0c1a52'], 0, false)
-  }
-  private orb(cv: HTMLCanvasElement, set: Sprite, X: number, q: number, t: number, col: string[], shell: number, alarm: boolean) {
-    const c = cv.getContext('2d')!; c.clearRect(0, 0, OW, OH); const top = CY + OR - q * OR * 2
-    disc(c, X, CY, OR, OR, '#0c0a14')
-    for (let y = -OR; y < OR; y++) {
-      const hw = Math.sqrt(OR * OR - y * y), Y = CY + y; if (Y < top - 3) continue
-      for (let x = -Math.floor(hw); x < hw; x += 2) {
-        const wave = top + Math.sin(x * .13 + t * 2.1) * 1.4 + Math.sin(x * .29 - t * 1.4) * .8; if (Y < wave) continue
-        const deep = (Y - wave) / (OR * 1.7), n = noise((x + 60) / 11 + Math.sin(t * .3 + y * .05), (y + 60) / 9 - t * .55, 3), edge = Math.hypot(x, y) / OR, v = n * .9 - deep * .7 - edge * edge * .55 + .42
-        R(c, X + x, Y, 2, 1, Y - wave < 1.4 ? shade(col[0]!, .45) : v > .66 ? shade(col[0]!, -.12) : v > .4 ? shade(col[1]!, .16) : v > .04 ? col[1]! : col[2]!)
-      }
-    }
-    for (let i = 0; i < 6; i++) { const u = (t * .22 + i * .31) % 1, bx = Math.sin(i * 7.1 + t * .6) * OR * .55, by = CY + OR * .8 - u * OR * 1.7; if (by > top + 3) R(c, X + bx, by, i % 2 ? 2 : 1, i % 2 ? 2 : 1, shade(col[0]!, .5)) }
-    if (shell > 0) { c.globalAlpha = .9; arc(c, X, CY, OR - 3, 1.571 - shell * Math.PI, 1.571 + shell * Math.PI, 3, '#ffe9a8', false); c.globalAlpha = 1 }
-    c.globalAlpha = .34; disc(c, X - 13, CY - 19, 11, 7, '#ffffff'); c.globalAlpha = .7; disc(c, X - 17, CY - 21, 4, 2.4, '#ffffff'); c.globalAlpha = .2; arc(c, X, CY, OR - 4, .3, 1.5, 3, '#ffffff'); c.globalAlpha = 1
-    c.drawImage(set, 0, 0)
-    if (alarm) { c.globalAlpha = .35 + Math.sin(t * 7) * .3; arc(c, X, CY, OR + 1, 0, TAU, 2, '#ff4a4a', false); c.globalAlpha = 1 }
-  }
-}
+export function dressPage() { dressGarden(); document.documentElement.style.setProperty('--plate', plate()) }

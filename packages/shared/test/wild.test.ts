@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import * as S from '../src/index.ts'
 import { bankHaul, canCraft, canUse, cleanCarried, cleanProfile, CLASSES, craft, craftable, craftCost, CITY_GATE, die, flow, makeCity, makePlayer, makeWorld, MAT_IDS, MATS, newProfile, noInput, outAt, reachable, ROSTER, SLOTS, step, STONES, stoneStat, upgrade, WILD, WILD_BOSS } from '../src/index.ts'
 import type { ClassId, Profile, World } from '../src/index.ts'
 
@@ -18,7 +19,7 @@ test('open country can be walked from the gate to everything worth reaching', ()
 })
 test('it is worse further out, and its creatures live nowhere else', () => {
   const w = wild(4, 16), near = w.enemies.filter(e => outAt(e.x) < .25 && !e.minion), far = w.enemies.filter(e => outAt(e.x) > .8 && e.kind !== WILD_BOSS), avg = (xs: typeof near) => xs.reduce((n, e) => n + e.level, 0) / xs.length
-  assert.ok(avg(far) > avg(near) + 12); assert.ok([...WILD, WILD_BOSS].every(k => !ROSTER.flat().includes(k))); assert.ok(w.enemies.every(e => [...WILD, WILD_BOSS].includes(e.kind)))
+  assert.ok(avg(far) > avg(near) + 12); assert.ok([...WILD, WILD_BOSS].every(k => !ROSTER.flat().includes(k))); assert.ok(w.enemies.every(e => [...WILD, WILD_BOSS, ...S.TERRORS].includes(e.kind)))
 })
 test('digging takes time, fills the sack and empties the seam', () => {
   const w = wild(9), pl = w.players.a!, o = beside(w), n = o.left; assert.equal(reachable(w, pl)?.kind, 'lode')
@@ -50,3 +51,14 @@ test('older characters and copied ones keep their materials straight', () => {
   const p = newProfile('duellist', 'T'); p.mats = { iron: 7, junk: 4, wood: -3 } as Profile['mats']; assert.deepEqual(cleanProfile(p)!.mats, { iron: 7 }); assert.deepEqual(cleanCarried({ depth: 0, pack: [], sack: { glass: 2 } }, 3, 20)!.sack, { glass: 2 })
 })
 test('the gate out of the city can be walked to', () => { const m = makeCity(), d = flow(m, Math.floor(m.start[0]), Math.floor(m.start[1]), 9999); assert.ok(d[Math.floor(CITY_GATE[1]) * m.w + Math.floor(CITY_GATE[0])]! > 0) })
+
+test('a wyrm finds whoever stays out too long, and beating her is worth a level', () => {
+  const p = S.newProfile('bulwark', 'T'); p.level = 8; p.deepest = 6; const pl = S.makePlayer('a', p), w = S.makeWorld(6, 9, [pl], true); w.enemies = []; pl.x = w.map.cell[0]; pl.y = w.map.cell[1]; pl.iframes = 1e9
+  const ev: S.GameEvent[] = [], go = (n: number) => { for (let i = 0; i < n * 60; i++) { S.step(w, {}, 1 / 60); ev.push(...w.events); w.events = [] } }
+  go(1); assert.ok(!w.enemies.length); w.sky!.t = .1; go(5); assert.ok(ev.some(e => e.t === 'shadow') && ev.some(e => e.t === 'landed')); const e = w.enemies.find(q => q.kind === 'ashwyrm')!; assert.ok(e.state !== 'idle')
+  e.hp = 1; w.shots = []; e.x = pl.x + 1.6; e.y = pl.y; for (let i = 0; i < 90 && e.hp > 0; i++) { S.step(w, { a: { ...S.noInput(), ax: 1, ay: 0, use: [true, false, false, false] } }, 1 / 60); ev.push(...w.events); w.events = [] }
+  assert.ok(e.hp <= 0 && p.level >= 9 && pl.sack.relic! >= 4); go(1); assert.ok(w.sky!.t > 300 && !w.sky!.id)
+})
+test('something big is always lying about out there, and it can be left alone', () => {
+  for (let s = 1; s < 12; s++) { const pl = S.makePlayer('a', S.newProfile('bulwark', 'T')), w = S.makeWorld(5, s * 7, [pl], true); for (const k of ['tarnmaw', 'lodeback']) { const e = w.enemies.find(q => q.kind === k); assert.ok(e, k + s); assert.ok(e.state === 'idle') } }
+})

@@ -76,6 +76,8 @@ export class Accounts {
     const id = await this.mine(session), a = await this.store.byId(id); this.slow(ip, a?.name_key ?? ''); if (!a || !await matches(str(pass, 200), a.pass)) throw new Refusal('That password is not right.')
     if ((await this.store.chars(id)).some(c => this.playing.has(c.id))) throw new Refusal('One of your characters is still playing.'); await this.store.erase(id)
   }
+  /** Read a character without claiming it, for the waiting room. */
+  async look(session: unknown, char: unknown): Promise<OnlineChar> { const c = (await this.list(await this.mine(session))).find(q => q.id === char); if (!c) throw new Refusal('That character is not yours.'); return c }
   /** Claim a character to play. Only one room can have them at a time. */
   async take(session: unknown, char: unknown): Promise<OnlineChar & { bank: Bank }> {
     const id = await this.mine(session), c = (await this.list(id)).find(q => q.id === char); if (!c) throw new Refusal('That character is not yours.')

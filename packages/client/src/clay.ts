@@ -8,8 +8,8 @@ const lerp = (a: number[], b: number[], k: number) => a.map((v, i) => v + (b[i]!
 export type Tex = (x: number, y: number) => number
 export interface Mat { ramp: [number, number, number][]; gloss: number; tex?: Tex; glow: boolean }
 const cache = new Map<string, [number, number, number][]>()
-/** Eight tones: shadows drift to violet, lights to warm white. */
-const rampOf = (hex: string) => { let r = cache.get(hex); if (!r) { const m = rgb(hex), d = rgb('#0e0a1e'), l = rgb('#fff3d6'); cache.set(hex, (r = [.86, .68, .47, .24].map(k => lerp(m, d, k)).concat([m], [.2, .42, .7].map(k => lerp(m, l, k))))) } return r }
+/** Eight tones: shadows drift to blue-violet, lights to warm white. */
+const rampOf = (hex: string) => { let r = cache.get(hex); if (!r) { const m = rgb(hex), d = rgb('#14123a'), l = rgb('#fff3d6'); cache.set(hex, (r = [.86, .68, .47, .24].map(k => lerp(m, d, k)).concat([m], [.2, .42, .7].map(k => lerp(m, l, k))))) } return r }
 export const mat = (hex: string, gloss = 0, tex?: Tex, glow = false): Mat => ({ ramp: rampOf(hex), gloss, tex, glow })
 
 type Pt = readonly [number, number]
@@ -68,13 +68,14 @@ export class Clay {
     }
   }
   /** Shade it. `rim` is the light from below that everything in this world is owed to. */
-  bake(rim = '#58d9c4', rimK = .5): Sprite {
+  bake(rim = '#8fc4d8', rimK = .34): Sprite {
     const { w, h } = this, ord = (x: number, y: number) => x < 0 || y < 0 || x >= w || y >= h || !this.m[y * w + x] ? -1 : this.o[y * w + x]!, R = rgb(rim)
     return make(w, h, c => {
       const img = c.createImageData(w, h), D = img.data
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const i = y * w + x, m = this.m[i], q = i * 4
-        if (!m) { if (ord(x - 1, y) >= 0 || ord(x + 1, y) >= 0 || ord(x, y - 1) >= 0 || ord(x, y + 1) >= 0) { D[q] = 12; D[q + 1] = 9; D[q + 2] = 20; D[q + 3] = 255 } continue }
+        if (!m) { if (ord(x - 1, y) >= 0 || ord(x + 1, y) >= 0 || ord(x, y - 1) >= 0 || ord(x, y + 1) >= 0) { // the line takes the colour of what it goes round, and lightens where the light falls
+          const up = ord(x, y - 1) >= 0 ? i - w : ord(x - 1, y) >= 0 ? i - 1 : -1, t = this.m[up >= 0 ? up : ord(x + 1, y) >= 0 ? i + 1 : i + w]!.ramp[up >= 0 ? 0 : 1]!; D[q] = t[0] * .8; D[q + 1] = t[1] * .8; D[q + 2] = t[2] * .86; D[q + 3] = 255 } continue }
         let nx = this.nx[i]!, ny = this.ny[i]!; const len = Math.hypot(nx, ny); if (len > .97) { nx *= .97 / len; ny *= .97 / len }
         const nz = Math.sqrt(1 - nx * nx - ny * ny), o = this.o[i]!, d = Math.max(0, nx * L[0]! + ny * L[1]! + nz * L[2]!)
         let v = .1 + d * .62 + this.v[i]!
@@ -83,7 +84,7 @@ export class Clay {
         if (ord(x + 1, y) > o || ord(x, y + 1) > o || ord(x - 1, y) > o || ord(x, y - 1) > o) v -= .1
         if (ord(x - 1, y) < 0 || ord(x, y - 1) < 0) v += .1
         if (m.glow) v = .72 + nz * .3 + this.v[i]!
-        const f = v * 8 + (BAYER[(y & 3) * 4 + (x & 3)]! / 16 - .5) * .55; let col = m.ramp[Math.max(0, Math.min(7, Math.floor(f)))]!
+        const f = v * 8 + (BAYER[(y & 3) * 4 + (x & 3)]! / 16 - .5) * .16; let col = m.ramp[Math.max(0, Math.min(7, Math.floor(f)))]!
         if (!m.glow) { const edge = ord(x + 1, y) < 0 ? 1 : ord(x + 2, y) < 0 ? .5 : ord(x, y + 1) < 0 ? .45 : 0, bounce = Math.max(0, nx * .75 + ny * .5) ** 2 * .3; const k = Math.min(.75, edge * rimK + bounce * rimK); if (k > .04) col = lerp(col, R, k) }
         D[q] = col[0]; D[q + 1] = col[1]; D[q + 2] = col[2]; D[q + 3] = 255
       }

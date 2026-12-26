@@ -35,7 +35,7 @@ test('the cart takes materials at the gate, makes things on the server, and nowh
 })
 test('what was killed or dug out comes back, but never in front of anyone', () => {
   const r = open(), a = join(r, 'A'), w = r.world, camp = w.camps![0]!, o = w.lodes.find(q => Math.hypot(q.x - camp.x, q.y - camp.y) < 20)!, full = w.map.lodes!.find(q => q.id === o.id)!.left
-  w.enemies = []; o.left = 0; a.s.pl.s.maxHp = a.s.pl.hp = 1e9; a.s.pl.x = camp.x; a.s.pl.y = camp.y; const near = () => w.enemies.filter(e => Math.hypot(e.x - camp.x, e.y - camp.y) < 4).length
+  delete w.sky; w.enemies = []; o.left = 0; a.s.pl.s.maxHp = a.s.pl.hp = 1e9; a.s.pl.x = camp.x; a.s.pl.y = camp.y; const near = () => w.enemies.filter(e => Math.hypot(e.x - camp.x, e.y - camp.y) < 4).length
   run(r, 60 * 250, [a]); assert.equal(near(), 0); assert.equal(o.left, 0)
   a.s.pl.x = camp.x > 46 ? 8 : 80; w.enemies = []; run(r, 121, [a]); assert.ok(near() > 3); assert.equal(o.left, full)
 })
@@ -62,7 +62,7 @@ test('claiming to see the distant past gets you nowhere', () => {
   const r = open(), a = join(r, 'A'); run(r, 10, [a]); for (const v of [-1e9, 1e9, NaN, 'x', null]) { r.input(a.s, 0, 1000, [packInput(noInput())], v); run(r, 6, [a]); assert.ok(a.s.behind >= 0 && a.s.behind <= 27) }
 })
 test('the world keeps pace with level and with company, on floors and in the Reach', () => {
-  const at = (level: number, depth: number, n = 1, wild = false) => { const ps = Array.from({ length: n }, (_, i) => { const p = newProfile('ravager', 'X'); p.level = level; return makePlayer(`p${i}`, p) }), w = makeWorld(depth, 7, ps, wild), e = w.enemies.filter(q => !q.overdue); return { hp: e.reduce((a, q) => a + q.maxHp, 0) / e.length, dmg: e.reduce((a, q) => a + q.dmg, 0) / e.length, first: e[0]!.level } }
+  const at = (level: number, depth: number, n = 1, wild = false) => { const ps = Array.from({ length: n }, (_, i) => { const p = newProfile('ravager', 'X'); p.level = level; return makePlayer(`p${i}`, p) }), w = makeWorld(depth, 7, ps, wild), e = w.enemies.filter(q => !q.overdue && !ENEMIES[q.kind].boss); return { hp: e.reduce((a, q) => a + q.maxHp, 0) / e.length, dmg: e.reduce((a, q) => a + q.dmg, 0) / e.length, first: e[0]!.level } }
   assert.deepEqual(at(1, 1), at(2, 1), 'someone at the expected level sees no change'); assert.equal(at(8, 6).first, at(1, 6).first)
   const low = at(1, 1), high = at(20, 1); assert.ok(high.hp > low.hp * 3 && high.dmg > low.dmg * 1.8)
   assert.ok(at(20, 1).hp < at(20, 10).hp, 'deeper is still harder')

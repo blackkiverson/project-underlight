@@ -12,7 +12,7 @@ const kill = (w: ReturnType<typeof party>['w'], ps: ReturnType<typeof party>['ps
 }
 test('everyone gets their own drops from a kill, rolled apart, and suited to them', () => {
   const { w, ps } = party(['bulwark', 'wickpriest', 'haemancer']); ps[2]!.dead = true; kill(w, ps, 'rustling', true)
-  const of = (id: string) => w.drops.filter(d => d.item && d.who === id).map(d => d.item!.id)
+  const of = (id: string) => w.drops.filter(d => d.item && !d.item.legend && d.who === id).map(d => d.item!.id)
   for (const p of ps) assert.equal(of(p.id).length, 3, p.id); assert.equal(new Set(ps.flatMap(p => of(p.id))).size, 9)
 })
 test('taking yours leaves mine, and nobody can take what is not theirs', () => {
